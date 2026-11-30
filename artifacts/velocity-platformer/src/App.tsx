@@ -11,6 +11,10 @@ import { GameEngine } from './game/GameEngine';
 import Editor from './Editor';
 import { drawText, drawTiled, getImg, hashId, spinAround } from './game/draw';
 import { playSound } from './game/audio';
+import { pickPlayerFrame, playerFrame } from './game/sprites';
+import { rankFor } from './game/styleRanks';
+import { prologueLevelIds } from './game/levelStore';
+import { ACHIEVEMENTS, markStyleImproved, styleImprovedOn, unlockAchievement, unlockedAchievements } from './game/achievements';
 import { resolveColor } from './game/colors';
 import * as online from './game/online';
 import { LEVEL_1, STORY_LEVELS, type LevelData } from './game/levels';
@@ -602,6 +606,18 @@ function drawArena(canvas: HTMLCanvasElement, snap: Snapshot, clock: number) {
   const py = player.y;
   const pw = player.width;
   const ph = player.height;
+  const frame = playerFrame(pickPlayerFrame(player, clock, snap.techKind, snap.techFlash));
+  if (frame) {
+    // Sprite: drawn at the feet of the hitbox, mirrored when facing left.
+    const k = 0.72;
+    ctx.save();
+    ctx.translate(px + pw / 2, py + ph + 1);
+    if (player.facing < 0) ctx.scale(-1, 1);
+    ctx.imageSmoothingEnabled = false;
+    if (snap.techFlash > 0) { ctx.shadowColor = '#3da9ff'; ctx.shadowBlur = 8 + 22 * snap.techFlash; }
+    ctx.drawImage(frame.img, -frame.ax * k, -frame.fy * k, frame.w * k, frame.h * k);
+    ctx.restore();
+  } else {
   ctx.save();
   if (player.dashing) {
     ctx.globalAlpha = .28;
@@ -629,19 +645,6 @@ function drawArena(canvas: HTMLCanvasElement, snap: Snapshot, clock: number) {
   ctx.fillRect(bodyX + pw * .15, bodyY + ph * .88, pw * .7, ph * .1);
   ctx.restore();
 
-  // Floating style-point popups: green for rewards, red for wasted techniques.
-  for (const pop of snap.popups) {
-    const life = Math.max(0, 1 - pop.age / 1.3);
-    ctx.save();
-    ctx.globalAlpha = Math.min(1, life * 1.6);
-    ctx.font = '800 15px "IBM Plex Mono", monospace';
-    ctx.textAlign = 'center';
-    ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(6,10,11,.85)'; ctx.lineJoin = 'round';
-    const py2 = pop.y - pop.age * 46;
-    ctx.strokeText(pop.text, worldX(pop.x), py2);
-    ctx.fillStyle = pop.amount >= 0 ? '#7dff9b' : '#ff6a5a';
-    ctx.fillText(pop.text, worldX(pop.x), py2);
-    ctx.restore();
   }
 
   // Short blue flash around the screen edges confirms a technique was performed.
@@ -675,11 +678,11 @@ function App() {
   const captureRef = useRef<BindingName | null>(null);
   const [hud, setHud] = useState({
     score: 0, deaths: 0, progress: 0, complete: false,
-    health: 100, maxHealth: 100, dashEnergy: 100, maxDashEnergy: 100, controlsLocked: false, style: 0, styleActive: false,
+    health: 100, maxHealth: 100, dashEnergy: 100, maxDashEnergy: 100, controlsLocked: false, style: 0, styleActive: false, styleLog: [] as { id: number; text: string; amount: number; age: number }[],
   });
   const [activeTouches, setActiveTouches] = useState<Set<string>>(new Set());
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [page, setPage] = useState<'title' | 'settings' | 'game' | 'levels' | 'editor' | 'online'>('title');
+  const [page, setPage] = useState<'title' | 'settings' | 'game' | 'levels' | 'editor' | 'online' | 'achievements'>('title');
   const pageRef = useRef<string>('title');
   const currentLevelRef = useRef<LevelData>(LEVEL_1);
   const playModeRef = useRef<PlayMode>({ kind: 'story', index: 0 });
@@ -689,6 +692,16 @@ function App() {
   const [onlineList, setOnlineList] = useState<online.OnlineLevelInfo[]>([]);
   const [onlineBusy, setOnlineBusy] = useState(false);
   const [onlineError, setOnlineError] = useState('');
+  const [toast, setToast] = useState('');
+  const grantRef = useRef<(id: string) => void>(() => {});
+  const grant = (id: string) => {
+    if (!unlockAchievement(id)) return;
+    const name = ACHIEVEMENTS.find((a) => a.id === id)?.name ?? '';
+    setToast(name);
+    playSound('tech');
+    window.setTimeout(() => setToast(''), 4200);
+  };
+  grantRef.current = grant;
   const [currentLevel, setCurrentLevel] = useState<LevelData>(LEVEL_1);
   const [playMode, setPlayMode] = useState<PlayMode>({ kind: 'story', index: 0 });
   const [editing, setEditing] = useState<LevelData | null>(null);
@@ -774,7 +787,7 @@ function App() {
         progress: Math.round((snap.player.x / Math.max(snap.worldWidth, 1)) * 100),
         complete: snap.complete,
         health: snap.health, maxHealth: snap.maxHealth, dashEnergy: snap.dashEnergy,
-        maxDashEnergy: snap.maxDashEnergy, controlsLocked: snap.controlsLocked, style: snap.style, styleActive: snap.styleActive,
+        maxDashEnergy: snap.maxDashEnergy, controlsLocked: snap.controlsLocked, style: snap.style, styleActive: snap.styleActive, styleLog: snap.popups.map((p) => ({ id: p.id, text: p.text, amount: p.amount, age: p.age })),
       });
     }
   }, []);
@@ -811,8 +824,13 @@ function App() {
       if (pageRef.current === 'game') {
         engine.step(input, dt);
         for (const name of engine.drainSounds()) playSound(name);
+        for (const ev of engine.drainEvents()) {
+          if (ev === 'spike-tech') grantRef.current('happens');
+          else if (ev === 'enemy-killed') grantRef.current('clear-way');
+        }
       } else {
         engine.drainSounds();
+        engine.drainEvents();
       }
       const snap = engine.getSnapshot() as Snapshot;
       if (timerElRef.current) timerElRef.current.textContent = formatTime(snap.time);
@@ -824,7 +842,7 @@ function App() {
           progress: Math.max(0, Math.min(100, Math.round((snap.player.x / Math.max(snap.worldWidth, 1)) * 100))),
           complete: snap.complete,
           health: snap.health, maxHealth: snap.maxHealth, dashEnergy: snap.dashEnergy,
-          maxDashEnergy: snap.maxDashEnergy, controlsLocked: snap.controlsLocked, style: snap.style, styleActive: snap.styleActive,
+          maxDashEnergy: snap.maxDashEnergy, controlsLocked: snap.controlsLocked, style: snap.style, styleActive: snap.styleActive, styleLog: snap.popups.map((p) => ({ id: p.id, text: p.text, amount: p.amount, age: p.age })),
         });
       }
       frame = requestAnimationFrame(tick);
@@ -1089,10 +1107,16 @@ function App() {
     const lvl = currentLevelRef.current;
     if (playModeRef.current.kind === 'test') {
       markTestCleared(lvl);
+      grantRef.current('creator');
       setResult({ time: snap.time, style: 0, styleActive: false, testOnly: true, newPB: false, pb: snap.time, firstClear: false, newBestStyle: false, bestStyle: undefined });
       return;
     }
     const r = recordRun(lvl.id, snap.time, snap.style, snap.styleActive);
+    if (snap.deaths >= 5) grantRef.current('no-barrier');
+    if (r.improvedStyle) {
+      markStyleImproved(lvl.id);
+      if (styleImprovedOn(prologueLevelIds())) grantRef.current('style-giver');
+    }
     setResult({ ...r, time: snap.time, style: snap.style, styleActive: snap.styleActive, testOnly: false });
   }, [hud.complete]);
 
@@ -1141,19 +1165,21 @@ function App() {
 
   if (page === 'title') return (
     <main className={`sr-title-screen ${showEffects ? '' : 'no-neon'}`}>
+      {toast && <div className="ach-toast" role="status"><span>🏆</span><div><small>Достижение получено</small><b>{toast}</b></div></div>}
       <div className="sr-title-city" />
       <div className="sr-title-scanlines" />
-      <div className="sr-title-brand" onClick={tapVersion}><span>SECURITY</span><span>RUNNER</span><i /></div>
+      <div className="sr-title-brand" onClick={tapVersion}><span>THE</span><span>APOSTASY</span><i /></div>
       <nav className="sr-title-nav" aria-label="Главное меню">
         <button className="sr-menu-button is-primary" onClick={beginGame}><span>▶</span> НАЧАТЬ</button>
         <button className="sr-menu-button" onClick={() => setPage('levels')}>УРОВНИ</button>
         <button className="sr-menu-button" onClick={() => setPage('online')}>ОНЛАЙН</button>
         {editorUnlocked && <button className="sr-menu-button" onClick={() => setPage('editor')}>РЕДАКТОР</button>}
+        <button className="sr-menu-button" onClick={() => setPage('achievements')}>ДОСТИЖЕНИЯ</button>
         <button className="sr-menu-button" onClick={openSettings}>НАСТРОЙКИ</button>
         <button className="sr-menu-button" onClick={() => { const d = (window as unknown as { srDesktop?: { quit: () => void } }).srDesktop; if (d) d.quit(); else window.alert('Чтобы выйти из игры, закройте вкладку браузера.'); }}>ВЫХОД</button>
       </nav>
       <div className="sr-rooftop"><div className="sr-robot"><i /><b /><span /></div></div>
-      <div className="sr-version" onClick={tapVersion}>v1.5.1{devMode ? ' · DEV' : ''}{tapCount > 0 ? ` · ${tapCount}/5` : ''}</div>
+      <div className="sr-version" onClick={tapVersion}>v1.6.0{devMode ? ' · DEV' : ''}{tapCount > 0 ? ` · ${tapCount}/5` : ''}</div>
       {devDialog !== 'closed' && (
         <div className="sr-dev-dialog" role="dialog" aria-modal="true">
           <div className="sr-dev-card">
@@ -1193,6 +1219,28 @@ function App() {
       {dialogNode}
     </>
   );
+
+  if (page === 'achievements') {
+    const done = unlockedAchievements();
+    return (
+      <main className="sr-levels-screen">
+        <div className="sr-levels-inner">
+          <button className="settings-trigger" onClick={() => setPage('title')}>← В меню</button>
+          <h2>ДОСТИЖЕНИЯ · {Object.keys(done).length}/{ACHIEVEMENTS.length}</h2>
+          {ACHIEVEMENTS.map((a) => (
+            <div className={`ach-row ${done[a.id] ? 'is-done' : ''}`} key={a.id}>
+              <div className="ach-icon">{done[a.id] ? a.icon : '?'}</div>
+              <div>
+                <b>{a.name}</b>
+                <div className="ach-desc">{a.description}</div>
+                {done[a.id] && <div className="ach-date">получено {new Date(done[a.id]).toLocaleDateString('ru-RU')}</div>}
+              </div>
+            </div>
+          ))}
+        </div>
+      </main>
+    );
+  }
 
   if (page === 'online') {
     const enabled = online.onlineEnabled();
@@ -1344,19 +1392,20 @@ function App() {
             </>}
           </section>
         </div>
-        <footer className="sr-settings-foot"><span>SECURITY RUNNER / CONFIGURATION</span><button onClick={closeSettingsPage}>ESC&nbsp; НАЗАД</button></footer>
+        <footer className="sr-settings-foot"><span>THE APOSTASY / CONFIGURATION</span><button onClick={closeSettingsPage}>ESC&nbsp; НАЗАД</button></footer>
       </div>
     </main>
   );
 
   return (
     <main className="game-page">
+      {toast && <div className="ach-toast" role="status"><span>🏆</span><div><small>Достижение получено</small><b>{toast}</b></div></div>}
       <div className="game-shell">
         <header className="topbar">
           <div className="brand-lockup">
             <div className="brand-mark"><span>V</span></div>
             <div>
-              <div className="brand-name">Security Runner</div>
+              <div className="brand-name">The Apostasy</div>
               <div className="brand-sub">NEON CITY / IMPACT PROTOCOL</div>
             </div>
           </div>
@@ -1383,8 +1432,23 @@ function App() {
             <div className="hud-cell"><div className="hud-label">Прорыв</div><div className="hud-value">{progress}</div></div>
             <div className="hud-cell"><div className="hud-label">Падения</div><div className="hud-value">{hud.deaths.toString().padStart(2, '0')}</div></div>
             <div className="hud-cell"><div className="hud-label">Время</div><div className="hud-value" ref={timerElRef}>0:00.00</div></div>
-            {hud.styleActive && <div className="hud-cell"><div className="hud-label">Стиль</div><div className="hud-value" style={{ color: hud.style < 0 ? '#ff6a5a' : '#7dff9b' }}>{hud.style}</div></div>}
           </div>
+          {hud.styleActive && (() => {
+            const r = rankFor(hud.style);
+            return (
+              <div className="style-console" aria-label="Стиль">
+                <div className="sc-head"><span>STYLE.SYS</span><i /></div>
+                <div className="sc-rank"><b>{r.rank.code}</b><span>{r.rank.name}</span></div>
+                <div className="sc-bar"><span style={{ width: `${Math.round(r.progress * 100)}%` }} /></div>
+                <div className="sc-score">{hud.style} PTS{r.next ? ` > ${r.next.code} @${r.next.min}` : ' // MAX'}</div>
+                <div className="sc-log">
+                  {hud.styleLog.slice().reverse().map((e) => (
+                    <div key={e.id} className={e.amount < 0 ? 'neg' : 'pos'} style={{ opacity: Math.max(.25, 1 - e.age / 6) }}>&gt; {e.text}</div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
           <div className="vitals" aria-label="Состояние игрока">
             <div className="vital-block health-block">
               <div className="meter-heading"><span>ЗДОРОВЬЕ</span><b>{hud.health}/{hud.maxHealth}</b></div>

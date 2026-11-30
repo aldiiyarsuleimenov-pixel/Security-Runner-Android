@@ -1,4 +1,4 @@
-name: Build Security Runner Windows
+name: Build The Apostasy Windows
 
 on:
   workflow_dispatch:
@@ -66,5 +66,5 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Security-Runner-Windows
+          name: The-Apostasy-Windows
           path: desktop/dist/*.exe

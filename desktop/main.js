@@ -9,7 +9,7 @@ function createWindow() {
     minWidth: 800,
     minHeight: 450,
     backgroundColor: '#0f1516',
-    title: 'Security Runner',
+    title: 'The Apostasy',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),

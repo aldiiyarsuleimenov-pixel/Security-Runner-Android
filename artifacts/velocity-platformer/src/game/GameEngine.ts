@@ -70,7 +70,7 @@ export interface GamePickup extends Dynamic {
 
 export type GameText = LevelText & Dynamic;
 
-export interface StylePopup { id: number; x: number; y: number; text: string; amount: number; age: number }
+export interface StylePopup { id: number; x: number; y: number; text: string; label: string; amount: number; age: number }
 
 interface WorldCapture {
   platforms: GamePlatform[];
@@ -149,7 +149,10 @@ const SLIDE_HEIGHT = 27;
 const GRAVITY = 1900;
 const MAX_HEALTH = 100;
 const MAX_DASH_ENERGY = 100;
-const DASH_ENERGY_COST = 34;
+const GRID_CELL = 24;
+const DASH_CHARGES = 2; // two dashes in a row, then a cooldown
+const DASH_REFILL = 1; // seconds after the last dash until both charges are back
+const DASH_GAP = 0.1; // pause between the two dashes
 const MAX_SLIDE_DURATION = 5;
 
 const clamp = (value: number, min: number, max: number) =>
@@ -204,6 +207,9 @@ export class GameEngine {
   private style = 0;
   private popups: StylePopup[] = [];
   private popupId = 0;
+  private visitedBins = new Set<number>();
+  private styleAtCheckpoint = 0;
+  private events: string[] = [];
   private standingId: string | null = null;
   private pendingTech: { kind: "ground" | "slide"; platformId: string | null; bottom: number; left: boolean; over: boolean; pickup: boolean } | null = null;
   private dashHits = new Set<string>();
@@ -237,7 +243,8 @@ export class GameEngine {
   private complete = false;
   private health = MAX_HEALTH;
   private dashEnergy = MAX_DASH_ENERGY;
-  private dashRegenDelay = 0;
+  private dashCharges = DASH_CHARGES;
+  private dashRefill = 0;
   private hitInvulnerability = 0;
   private controlsLocked = false;
   private effectId = 0;
@@ -275,19 +282,23 @@ export class GameEngine {
     if (dt === 0) return;
     if (!this.runStarted && (input.move !== 0 || input.jump || input.dash || input.slide || input.groundSlam)) this.runStarted = true;
     if (this.runStarted) this.runTime += dt;
-    this.popups = this.popups.map((p) => ({ ...p, age: p.age + dt })).filter((p) => p.age < 1.3);
+    this.popups = this.popups.map((p) => ({ ...p, age: p.age + dt })).filter((p) => p.age < 6);
 
     this.dashCooldown = Math.max(0, this.dashCooldown - dt);
     this.hitInvulnerability = Math.max(0, this.hitInvulnerability - dt);
-    this.dashRegenDelay = Math.max(0, this.dashRegenDelay - dt);
     this.slideJumpTimer = Math.max(0, this.slideJumpTimer - dt);
     this.slamJumpTimer = Math.max(0, this.slamJumpTimer - dt);
     this.techTimer = Math.max(0, this.techTimer - dt);
     this.updateWorld(dt);
     this.updateTrail(dt);
-    if (this.dashRegenDelay === 0) {
-      this.dashEnergy = Math.min(MAX_DASH_ENERGY, this.dashEnergy + 26 * dt);
+    if (this.dashCharges < DASH_CHARGES) {
+      this.dashRefill = Math.max(0, this.dashRefill - dt);
+      if (this.dashRefill === 0) this.dashCharges = DASH_CHARGES;
     }
+    // HUD bar: full charges plus the progress of the refill.
+    this.dashEnergy =
+      ((this.dashCharges + (this.dashCharges < DASH_CHARGES ? (1 - this.dashRefill / DASH_REFILL) * (DASH_CHARGES - this.dashCharges) : 0)) /
+        DASH_CHARGES) * MAX_DASH_ENERGY;
     this.coyoteTimer = this.grounded
       ? 0.11
       : Math.max(0, this.coyoteTimer - dt);
@@ -313,7 +324,7 @@ export class GameEngine {
     }
 
     if (this.controlsLocked) {
-      if (dashPressed && this.dashEnergy >= DASH_ENERGY_COST && !this.dashing) {
+      if (dashPressed && this.dashCharges > 0 && !this.dashing) {
         const direction = requestedMove === 0 ? this.facing : requestedMove < 0 ? -1 : 1;
         this.activateDash(direction);
       }
@@ -351,7 +362,7 @@ export class GameEngine {
       if (
         dashPressed &&
         this.dashCooldown === 0 &&
-        this.dashEnergy >= DASH_ENERGY_COST &&
+        this.dashCharges > 0 &&
         !this.dashing
       ) {
         const direction = move === 0 ? this.facing : move < 0 ? -1 : 1;
@@ -367,9 +378,8 @@ export class GameEngine {
         if (this.sliding) this.setSliding(false);
         this.slamming = true;
         this.controlsLocked = true;
-        this.dashEnergy = Math.max(this.dashEnergy, DASH_ENERGY_COST);
+        this.dashCharges = Math.max(this.dashCharges, 1);
         this.dashCooldown = 0;
-        this.dashRegenDelay = 0;
         this.vy = 1180;
         this.vx = 0;
       }
@@ -434,6 +444,8 @@ export class GameEngine {
         return overlaps(this.x + 4, this.y + 3, this.width - 8, this.height - 5, spike.x + hx, spike.y + hy, hw, hh);
       });
     if (hitSpike) {
+      if (this.slamming || this.slideJumpTimer > 0 || this.pendingTech?.kind === "slide") this.events.push("spike-tech");
+      if (this.styleActive && this.style > 0) this.addStyle(-Math.round(this.style * 0.2), "УРОН");
       this.health = Math.max(0, this.health - 34);
       this.hitInvulnerability = 1.15;
       if (this.sliding) this.setSliding(false);
@@ -453,6 +465,12 @@ export class GameEngine {
 
     if (this.updateTurrets(dt)) return;
     this.trackTech();
+    // Travelling far earns style: +5 for every new 6-cell stretch of the level reached in this run.
+    const bin = Math.floor((this.x + this.width / 2) / (GRID_CELL * 6));
+    if (!this.visitedBins.has(bin)) {
+      if (this.visitedBins.size > 0) this.addStyle(5, "ДИСТАНЦИЯ");
+      this.visitedBins.add(bin);
+    }
 
     for (const pickup of this.pickups) {
       if (
@@ -480,6 +498,7 @@ export class GameEngine {
     if (checkpoint && this.checkpointX === 0 && this.x > checkpoint.x - 30) {
       this.checkpointX = checkpoint.x;
       this.checkpointWorld = this.captureWorld();
+      this.styleAtCheckpoint = this.style;
       this.addEffect("checkpoint", checkpoint.x, checkpoint.y - 68, 0.8);
     }
 
@@ -569,6 +588,8 @@ export class GameEngine {
     this.runTime = 0;
     this.runStarted = false;
     this.style = 0;
+    this.styleAtCheckpoint = 0;
+    this.visitedBins = new Set();
     this.popups = [];
     this.pendingTech = null;
     this.standingId = null;
@@ -593,7 +614,8 @@ export class GameEngine {
     this.slideTimer = 0;
     this.health = MAX_HEALTH;
     this.dashEnergy = MAX_DASH_ENERGY;
-    this.dashRegenDelay = 0;
+    this.dashCharges = DASH_CHARGES;
+    this.dashRefill = 0;
     this.hitInvulnerability = 0;
     this.coyoteTimer = 0.1;
     this.previousJump = false;
@@ -703,6 +725,11 @@ export class GameEngine {
 
   private respawn(): void {
     this.deaths += 1;
+    if (this.styleActive) {
+      // Death: style returns to what it was at the last checkpoint, minus half of that.
+      const kept = Math.round(this.styleAtCheckpoint * 0.5);
+      if (kept !== this.style) this.addStyle(kept - this.style, "СМЕРТЬ");
+    }
     const cp = this.level.checkpoint;
     this.x = this.checkpointX && cp ? cp.x : this.level.start.x;
     this.y = (this.checkpointX && cp ? cp.y : this.level.start.y) - PLAYER_HEIGHT;
@@ -720,7 +747,8 @@ export class GameEngine {
     this.slideTimer = 0;
     this.health = MAX_HEALTH;
     this.dashEnergy = MAX_DASH_ENERGY;
-    this.dashRegenDelay = 0;
+    this.dashCharges = DASH_CHARGES;
+    this.dashRefill = 0;
     this.hitInvulnerability = 1.15;
     this.coyoteTimer = 0.1;
     this.previousJump = false;
@@ -744,9 +772,9 @@ export class GameEngine {
     this.dashHits.clear();
     this.slamming = false;
     this.dashTimer = 0.16;
-    this.dashCooldown = 0.62;
-    this.dashEnergy = Math.max(0, this.dashEnergy - DASH_ENERGY_COST);
-    this.dashRegenDelay = 0.72;
+    this.dashCooldown = 0.16 + DASH_GAP;
+    this.dashCharges = Math.max(0, this.dashCharges - 1);
+    this.dashRefill = DASH_REFILL;
     this.vx = direction * 900;
     this.vy = 0;
     this.addEffect("dash", this.x + this.width / 2, this.y + this.height / 2, 0.34);
@@ -762,6 +790,13 @@ export class GameEngine {
     this.trailTimer = 0;
     this.sound("tech");
     this.addEffect("tech", this.x + this.width / 2, this.y + this.height, kind === "ground" ? 0.7 : 0.5);
+  }
+
+  /** Things that happened since the last call: "spike-tech", "enemy-killed". Used for achievements. */
+  drainEvents(): string[] {
+    const out = this.events;
+    this.events = [];
+    return out;
   }
 
   drainSounds(): string[] {
@@ -786,6 +821,7 @@ export class GameEngine {
     this.sound("hit");
     if (t.hp <= 0) {
       this.breakPlatform(t);
+      this.events.push("enemy-killed");
       // A ground slam is the harder, flashier kill.
       if (by === "slam") this.addStyle(200, "ТУРЕЛЬ СЛЭМОМ");
       else this.addStyle(100, "ТУРЕЛЬ РЫВКОМ");
@@ -795,8 +831,17 @@ export class GameEngine {
   private addStyle(amount: number, label: string): void {
     if (!this.styleActive) return;
     this.style += amount;
-    this.popups.push({ id: ++this.popupId, x: this.x + this.width / 2, y: this.y - 8, text: `${amount > 0 ? "+" : ""}${amount} ${label}`, amount, age: 0 });
-    if (this.popups.length > 6) this.popups.shift();
+    const last = this.popups[this.popups.length - 1];
+    const fmt = (n: number) => `${n > 0 ? "+" : ""}${n} ${label}`;
+    if (last && last.label === label && last.age < 1.5) {
+      // Repeated bonuses (distance) merge into one line instead of flooding the log.
+      last.amount += amount;
+      last.text = fmt(last.amount);
+      last.age = 0;
+    } else {
+      this.popups.push({ id: ++this.popupId, x: this.x + this.width / 2, y: this.y - 8, text: fmt(amount), label, amount, age: 0 });
+      if (this.popups.length > 5) this.popups.shift();
+    }
   }
 
   /** While a technique jump is in the air, remember whether it flew over a hazard or grabbed a shard. */

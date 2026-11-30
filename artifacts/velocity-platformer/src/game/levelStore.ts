@@ -86,7 +86,7 @@ const KEY_LIKED = "sr-liked";
 export const isCleared = (levelId: string) => read<string[]>(KEY_CLEARED, []).includes(levelId);
 export const getPB = (levelId: string): number | undefined => read<Record<string, number>>(KEY_PB, {})[levelId];
 
-export interface RunResult { newPB: boolean; pb: number; firstClear: boolean; newBestStyle: boolean; bestStyle: number | undefined }
+export interface RunResult { newPB: boolean; pb: number; firstClear: boolean; newBestStyle: boolean; bestStyle: number | undefined; improvedStyle: boolean }
 
 /** Stores the time / style of a finished run and reports what improved. */
 export function recordRun(levelId: string, time: number, style: number, styleActive: boolean): RunResult {
@@ -96,9 +96,11 @@ export function recordRun(levelId: string, time: number, style: number, styleAct
   const newPB = pbs[levelId] === undefined || time < pbs[levelId];
   if (newPB) { pbs[levelId] = time; write(KEY_PB, pbs); }
   const best = read<Record<string, number>>(KEY_STYLE_BEST, {});
+  const hadRecord = best[levelId] !== undefined;
   const newBestStyle = styleActive && (best[levelId] === undefined || style > best[levelId]);
   if (newBestStyle) { best[levelId] = style; write(KEY_STYLE_BEST, best); }
-  return { newPB, pb: pbs[levelId], firstClear, newBestStyle, bestStyle: best[levelId] };
+  // "Improved" means an earlier style record existed and was beaten.
+  return { newPB, pb: pbs[levelId], firstClear, newBestStyle, bestStyle: best[levelId], improvedStyle: newBestStyle && hadRecord };
 }
 
 /** Short hash of everything that affects how a level plays (not its name or images). */
@@ -118,3 +120,7 @@ export const getPlayerName = () => read<string>(KEY_NAME, "");
 export const setPlayerName = (name: string) => write(KEY_NAME, name);
 export const hasLiked = (id: string) => read<string[]>(KEY_LIKED, []).includes(id);
 export const markLiked = (id: string) => write(KEY_LIKED, [...read<string[]>(KEY_LIKED, []), id]);
+
+/** The prologue is the first 8 levels of the story sequence. */
+export const PROLOGUE_SIZE = 8;
+export const prologueLevelIds = () => storySequence().slice(0, PROLOGUE_SIZE).map((l) => l.id);
