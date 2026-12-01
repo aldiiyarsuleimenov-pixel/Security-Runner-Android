@@ -28,12 +28,21 @@ export function playerFrame(name: string): PlayerFrame | null {
 /** Chooses the sprite for the player's current action. */
 export function pickPlayerFrame(p: {
   grounded: boolean; vx: number; vy: number; sliding: boolean; dashing: boolean; slamming: boolean;
-}, clock: number, techKind: string, techFlash: number): string {
+}, clock: number, techKind: string, techFlash: number, slamBounce: boolean): string {
   if (p.slamming) return "slam_0";
+  // Technique poses: the take-off burst first, then the rising poses with their blue trails.
+  if (techFlash > 0 && techKind === "ground") {
+    if (techFlash > 0.9) return "groundjump_1";
+    if (p.vy < 200) return p.vy < -380 ? "groundjump_3" : "groundjump_2";
+  }
+  if (techFlash > 0 && techKind === "slide") {
+    if (p.grounded || techFlash > 0.88) return "slidejump_0";
+    return p.vy < -120 ? "slidejump_1" : "slidejump_2";
+  }
   if (p.dashing) return clock % 0.12 < 0.06 ? "dash_1" : "dash_2";
-  if (techFlash > 0 && techKind === "ground" && p.vy < 120) return p.vy < -380 ? "groundjump_3" : "groundjump_2";
-  if (techFlash > 0 && techKind === "slide" && !p.grounded) return p.vy < -120 ? "slidejump_1" : "slidejump_2";
-  if (p.sliding) return clock % 0.5 < 0.18 ? "slide_1" : "slide_2";
+  // Crouched on the shockwave: this is the moment a Ground Jump can be started.
+  if (slamBounce) return "slam_1";
+  if (p.sliding) return clock % 0.5 < 0.14 ? "slide_1" : "slide_2";
   if (!p.grounded) {
     if (p.vy < -260) return "jump_1";
     if (p.vy < 140) return "jump_2";

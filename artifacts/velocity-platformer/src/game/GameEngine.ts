@@ -121,6 +121,8 @@ export interface GameSnapshot {
   /** 1 right after a successful technique (Ground Jump / Slide Jump), fading to 0. */
   techFlash: number;
   techKind: "ground" | "slide" | "";
+  /** True right after a ground slam lands: the short window in which a jump becomes a Ground Jump. */
+  slamBounce: boolean;
   /** Speedrun timer in seconds; starts on the first input and stops at the exit. */
   time: number;
   timerRunning: boolean;
@@ -553,6 +555,7 @@ export class GameEngine {
       texts: this.texts,
       bg: this.level.bg,
       images: this.level.images ?? {},
+      slamBounce: this.slamJumpTimer > 0 && !this.slamming,
       time: this.runTime,
       timerRunning: this.runStarted && !this.complete,
       style: this.style,

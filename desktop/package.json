@@ -1,6 +1,6 @@
 {
   "name": "security-runner-desktop",
-  "version": "1.6.1",
+  "version": "1.7.0",
   "description": "The Apostasy для ПК (Electron)",
   "main": "main.js",
   "private": true,

@@ -19,7 +19,7 @@ import { resolveColor } from './game/colors';
 import * as online from './game/online';
 import { LEVEL_1, STORY_LEVELS, type LevelData } from './game/levels';
 import {
-  DEV_CODE, exportStoryFile, getPB, getPlayerName, getStoryOrder, hasLiked, isCleared, loadDrafts, markLiked, markTestCleared, recordRun, setPlayerName, type RunResult, isDevMode, isLevel1Done, loadPublished, markLevel1Done, setDevMode,
+  DEV_CODE, exportStoryFile, PROLOGUE_SIZE, getPB, getPlayerName, getStoryOrder, hasLiked, isCleared, loadDrafts, markLiked, markTestCleared, recordRun, setPlayerName, type RunResult, isDevMode, isLevel1Done, loadPublished, markLevel1Done, setDevMode,
   setStoryOrder, storySequence, unpublishLevel,
 } from './game/levelStore';
 
@@ -50,7 +50,7 @@ type Snapshot = {
   spikes: Rect[];
   pickups: { id: string | number; x: number; y: number; size: number; collected: boolean; color?: string; colorFrom?: string; colorK?: number; alpha?: number; hidden?: boolean }[];
   texts: { id: string; x: number; y: number; text: string; size: number; color: string; colorFrom?: string; colorK?: number; alpha?: number; hidden?: boolean }[];
-  time: number; timerRunning: boolean; style: number; styleActive: boolean;
+  time: number; timerRunning: boolean; style: number; styleActive: boolean; slamBounce: boolean;
   popups: { id: number; x: number; y: number; text: string; amount: number; age: number }[];
   bg?: string; images: Record<string, string>;
   techFlash: number; techKind: string; trail: { x: number; y: number; width: number; height: number; age: number }[];
@@ -606,7 +606,7 @@ function drawArena(canvas: HTMLCanvasElement, snap: Snapshot, clock: number) {
   const py = player.y;
   const pw = player.width;
   const ph = player.height;
-  const frame = playerFrame(pickPlayerFrame(player, clock, snap.techKind, snap.techFlash));
+  const frame = playerFrame(pickPlayerFrame(player, clock, snap.techKind, snap.techFlash, snap.slamBounce));
   if (frame) {
     // Sprite: drawn at the feet of the hitbox, mirrored when facing left.
     const k = 0.72;
@@ -682,7 +682,7 @@ function App() {
   });
   const [activeTouches, setActiveTouches] = useState<Set<string>>(new Set());
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [page, setPage] = useState<'title' | 'settings' | 'game' | 'levels' | 'editor' | 'online' | 'achievements'>('title');
+  const [page, setPage] = useState<'title' | 'settings' | 'game' | 'levels' | 'editor' | 'online' | 'achievements' | 'chapters'>('title');
   const pageRef = useRef<string>('title');
   const currentLevelRef = useRef<LevelData>(LEVEL_1);
   const playModeRef = useRef<PlayMode>({ kind: 'story', index: 0 });
@@ -1180,7 +1180,7 @@ function App() {
       <div className="sr-title-scanlines" />
       <div className="sr-title-brand" onClick={tapVersion}><span>THE</span><span>APOSTASY</span><i /></div>
       <nav className="sr-title-nav" aria-label="Главное меню">
-        <button className="sr-menu-button is-primary" onClick={beginGame}><span>▶</span> НАЧАТЬ</button>
+        <button className="sr-menu-button is-primary" onClick={() => setPage('chapters')}><span>▶</span> НАЧАТЬ</button>
         <button className="sr-menu-button" onClick={() => setPage('levels')}>УРОВНИ</button>
         <button className="sr-menu-button" onClick={() => setPage('online')}>ОНЛАЙН</button>
         {editorUnlocked && <button className="sr-menu-button" onClick={() => setPage('editor')}>РЕДАКТОР</button>}
@@ -1189,7 +1189,7 @@ function App() {
         <button className="sr-menu-button" onClick={() => { const d = (window as unknown as { srDesktop?: { quit: () => void } }).srDesktop; if (d) d.quit(); else window.alert('Чтобы выйти из игры, закройте вкладку браузера.'); }}>ВЫХОД</button>
       </nav>
       <div className="sr-rooftop"><div className="sr-robot"><i /><b /><span /></div></div>
-      <div className="sr-version" onClick={tapVersion}>v1.6.1{devMode ? ' · DEV' : ''}{tapCount > 0 ? ` · ${tapCount}/5` : ''}</div>
+      <div className="sr-version" onClick={tapVersion}>v1.7.0{devMode ? ' · DEV' : ''}{tapCount > 0 ? ` · ${tapCount}/5` : ''}</div>
       {devDialog !== 'closed' && (
         <div className="sr-dev-dialog" role="dialog" aria-modal="true">
           <div className="sr-dev-card">
@@ -1229,6 +1229,52 @@ function App() {
       {dialogNode}
     </>
   );
+
+  if (page === 'chapters') {
+    const sequence = storySequence();
+    const prologue = sequence.slice(0, PROLOGUE_SIZE);
+    const clearedCount = prologue.filter((l) => isCleared(l.id)).length;
+    const prologueDone = prologue.length >= PROLOGUE_SIZE && clearedCount >= PROLOGUE_SIZE;
+    const unlocked = (i: number) => devMode || i === 0 || isCleared(prologue[i - 1]?.id ?? '');
+    const nextIdx = prologue.findIndex((l, i) => !isCleared(l.id) && unlocked(i));
+    return (
+      <main className="sr-levels-screen">
+        <div className="sr-levels-inner">
+          <button className="settings-trigger" onClick={() => setPage('title')}>← В меню</button>
+          {nextIdx >= 0 && (
+            <button className="sr-menu-button is-primary" onClick={() => startLevel(prologue[nextIdx], { kind: 'story', index: nextIdx })}>
+              <span>▶</span> {clearedCount === 0 ? 'НАЧАТЬ ИГРУ' : 'ПРОДОЛЖИТЬ'}
+            </button>
+          )}
+          <h2>ПРОЛОГ · {clearedCount}/{PROLOGUE_SIZE}</h2>
+          {Array.from({ length: PROLOGUE_SIZE }, (_, i) => {
+            const lvl = prologue[i];
+            if (!lvl) return (
+              <div className="ch-row is-empty" key={i}><span className="ch-num">{i + 1}</span><span className="ch-name">— в разработке —</span><span>🔒</span></div>
+            );
+            const open = unlocked(i);
+            const done = isCleared(lvl.id);
+            const pb = getPB(lvl.id);
+            return (
+              <div className={`ch-row ${open ? '' : 'is-locked'} ${done ? 'is-done' : ''}`} key={lvl.id}>
+                <span className="ch-num">{i + 1}</span>
+                <span className="ch-name">{lvl.name}{pb !== undefined && <small> · {formatTime(pb)}</small>}</span>
+                {open
+                  ? <button className="settings-trigger" onClick={() => startLevel(lvl, { kind: 'story', index: i })}>{done ? '✓ Ещё раз' : 'Играть'}</button>
+                  : <span>🔒</span>}
+              </div>
+            );
+          })}
+          <h2>ГЛАВА 1</h2>
+          <div className="ch-row is-locked">
+            <span className="ch-num">★</span>
+            <span className="ch-name">{prologueDone ? 'Скоро: уровни появятся в следующих обновлениях' : 'Откроется после прохождения всех уровней пролога'}</span>
+            <span>{prologueDone ? '…' : '🔒'}</span>
+          </div>
+        </div>
+      </main>
+    );
+  }
 
   if (page === 'achievements') {
     const done = unlockedAchievements();
