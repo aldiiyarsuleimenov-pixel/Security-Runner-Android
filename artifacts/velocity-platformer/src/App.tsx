@@ -693,6 +693,14 @@ function App() {
   const [onlineBusy, setOnlineBusy] = useState(false);
   const [onlineError, setOnlineError] = useState('');
   const [toast, setToast] = useState('');
+  const [notice, setNotice] = useState<{ key: number; kind: 'location' | 'hint'; title: string; text: string } | null>(null);
+  const noticeTimer = useRef(0);
+  const showNoticeRef = useRef<(n: { kind: 'location' | 'hint'; title: string; text: string }) => void>(() => {});
+  showNoticeRef.current = (n) => {
+    setNotice({ key: Date.now(), ...n });
+    window.clearTimeout(noticeTimer.current);
+    noticeTimer.current = window.setTimeout(() => setNotice(null), n.kind === 'hint' ? 9000 : 5200);
+  };
   const grantRef = useRef<(id: string) => void>(() => {});
   const grant = (id: string) => {
     if (!unlockAchievement(id)) return;
@@ -828,9 +836,11 @@ function App() {
           if (ev === 'spike-tech') grantRef.current('happens');
           else if (ev === 'enemy-killed') grantRef.current('clear-way');
         }
+        for (const n of engine.drainNotices()) showNoticeRef.current(n);
       } else {
         engine.drainSounds();
         engine.drainEvents();
+        engine.drainNotices();
       }
       const snap = engine.getSnapshot() as Snapshot;
       if (timerElRef.current) timerElRef.current.textContent = formatTime(snap.time);
@@ -1179,7 +1189,7 @@ function App() {
         <button className="sr-menu-button" onClick={() => { const d = (window as unknown as { srDesktop?: { quit: () => void } }).srDesktop; if (d) d.quit(); else window.alert('Чтобы выйти из игры, закройте вкладку браузера.'); }}>ВЫХОД</button>
       </nav>
       <div className="sr-rooftop"><div className="sr-robot"><i /><b /><span /></div></div>
-      <div className="sr-version" onClick={tapVersion}>v1.6.0{devMode ? ' · DEV' : ''}{tapCount > 0 ? ` · ${tapCount}/5` : ''}</div>
+      <div className="sr-version" onClick={tapVersion}>v1.6.1{devMode ? ' · DEV' : ''}{tapCount > 0 ? ` · ${tapCount}/5` : ''}</div>
       {devDialog !== 'closed' && (
         <div className="sr-dev-dialog" role="dialog" aria-modal="true">
           <div className="sr-dev-card">
@@ -1399,6 +1409,19 @@ function App() {
 
   return (
     <main className="game-page">
+      {notice && notice.kind === 'location' && (
+        <div className="notice-location" key={notice.key} aria-live="polite">
+          <div className="nl-title">{notice.title}</div>
+          <div className="nl-line" />
+          {notice.text && <div className="nl-sub">{notice.text}</div>}
+        </div>
+      )}
+      {notice && notice.kind === 'hint' && (
+        <div className="notice-hint" key={notice.key} role="note">
+          <div className="nh-tab"><span>{notice.title}</span></div>
+          <div className="nh-body">{notice.text}</div>
+        </div>
+      )}
       {toast && <div className="ach-toast" role="status"><span>🏆</span><div><small>Достижение получено</small><b>{toast}</b></div></div>}
       <div className="game-shell">
         <header className="topbar">

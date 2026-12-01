@@ -1,4 +1,4 @@
-import type { LevelData, LevelText, LevelTrigger } from "./levels";
+import type { LevelData, LevelNotice, LevelText, LevelTrigger } from "./levels";
 
 export interface GameInput {
   move: number;
@@ -191,6 +191,9 @@ export class GameEngine {
   private spikes: GameRect[] = [];
   private texts: GameText[] = [];
   private triggers: LevelTrigger[] = [];
+  private noticeInside = new Set<string>();
+  private noticeShown = new Set<string>();
+  private noticeQueue: LevelNotice[] = [];
   private fired = new Set<string>();
   private inside = new Set<string>();
   private checkpointWorld: WorldCapture | null = null;
@@ -503,6 +506,7 @@ export class GameEngine {
     }
 
     this.updateTriggers();
+    this.updateNotices();
 
     if (
       overlaps(
@@ -585,6 +589,8 @@ export class GameEngine {
 
   restart(): void {
     this.restoreWorld(null);
+    this.noticeShown = new Set();
+    this.noticeQueue = [];
     this.runTime = 0;
     this.runStarted = false;
     this.style = 0;
@@ -797,6 +803,29 @@ export class GameEngine {
     const out = this.events;
     this.events = [];
     return out;
+  }
+
+  /** Banners (location titles / hints) the player walked into since the last call. */
+  drainNotices(): LevelNotice[] {
+    const out = this.noticeQueue;
+    this.noticeQueue = [];
+    return out;
+  }
+
+  private updateNotices(): void {
+    for (const n of this.level.notices ?? []) {
+      const inZone = overlaps(this.x, this.y, this.width, this.height, n.x, n.y, n.width, n.height);
+      const was = this.noticeInside.has(n.id);
+      if (inZone && !was) {
+        this.noticeInside.add(n.id);
+        if (!(n.once && this.noticeShown.has(n.id))) {
+          this.noticeShown.add(n.id);
+          this.noticeQueue.push(n);
+        }
+      } else if (!inZone && was) {
+        this.noticeInside.delete(n.id);
+      }
+    }
   }
 
   drainSounds(): string[] {
@@ -1019,6 +1048,7 @@ export class GameEngine {
     this.triggers = this.level.triggers ?? [];
     this.fired = new Set(base.fired);
     this.inside = new Set();
+    this.noticeInside = new Set();
     this.pending = [];
   }
 

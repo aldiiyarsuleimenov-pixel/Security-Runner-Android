@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type ChangeEvent, type PointerEvent as RPointerEvent } from 'react';
 import type { GamePlatform, GameRect } from './game/GameEngine';
-import { EXIT_HEIGHT, EXIT_WIDTH, FLOOR_Y, GRID, blankLevel, type LevelData, type LevelPickup, type LevelText, type LevelTrigger } from './game/levels';
+import { EXIT_HEIGHT, EXIT_WIDTH, FLOOR_Y, GRID, blankLevel, type LevelData, type LevelPickup, type LevelNotice, type LevelText, type LevelTrigger } from './game/levels';
 import { drawText, drawTiled, getImg, textBox } from './game/draw';
 import EditorPanel from './EditorPanel';
 import { deleteDraft, loadDrafts, publishLevel, saveDraft, wasTestCleared } from './game/levelStore';
 import { onlineEnabled } from './game/online';
 
-type Tool = 'hand' | 'select' | 'block' | 'half' | 'platform' | 'ground' | 'sbb' | 'fragile' | 'crumble' | 'turret' | 'spike' | 'pickup' | 'trigger' | 'text' | 'start' | 'checkpoint' | 'exit' | 'erase';
+type Tool = 'hand' | 'select' | 'block' | 'half' | 'platform' | 'ground' | 'sbb' | 'fragile' | 'crumble' | 'turret' | 'spike' | 'pickup' | 'trigger' | 'notice' | 'text' | 'start' | 'checkpoint' | 'exit' | 'erase';
 type Rot = 0 | 1 | 2 | 3;
 
 const TOOLS: Array<{ id: Tool; label: string }> = [
@@ -23,6 +23,7 @@ const TOOLS: Array<{ id: Tool; label: string }> = [
   { id: 'spike', label: '▲ Шип' },
   { id: 'pickup', label: '◆ Осколок' },
   { id: 'trigger', label: '⚡ Триггер' },
+  { id: 'notice', label: '💬 Надпись' },
   { id: 'text', label: 'T Текст' },
   { id: 'start', label: '⚑ Старт' },
   { id: 'checkpoint', label: '✚ Чекпоинт' },
@@ -41,7 +42,7 @@ const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
 const uid = (p: string) => `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 const clampZoom = (z: number) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z));
 
-interface Item { id: string; type: 'plat' | 'spike' | 'pick' | 'trig' | 'text'; x: number; y: number; w: number; h: number; ref: GamePlatform | GameRect | LevelPickup | LevelTrigger | LevelText }
+interface Item { id: string; type: 'plat' | 'spike' | 'pick' | 'trig' | 'note' | 'text'; x: number; y: number; w: number; h: number; ref: GamePlatform | GameRect | LevelPickup | LevelTrigger | LevelNotice | LevelText }
 
 function itemsOf(l: LevelData): Item[] {
   const out: Item[] = [];
@@ -49,6 +50,7 @@ function itemsOf(l: LevelData): Item[] {
   for (const s of l.spikes) out.push({ id: s.id, type: 'spike', x: s.x, y: s.y, w: s.width, h: s.height, ref: s });
   for (const k of l.pickups) out.push({ id: k.id, type: 'pick', x: k.x - 10, y: k.y - 10, w: 20, h: 20, ref: k });
   for (const t of l.triggers ?? []) out.push({ id: t.id, type: 'trig', x: t.x, y: t.y, w: t.width, h: t.height, ref: t });
+  for (const n of l.notices ?? []) out.push({ id: n.id, type: 'note', x: n.x, y: n.y, w: n.width, h: n.height, ref: n });
   for (const t of l.texts ?? []) { const b = textBox(t.text, t.size); out.push({ id: t.id, type: 'text', x: t.x, y: t.y, w: b.w, h: b.h, ref: t }); }
   return out;
 }
@@ -278,6 +280,7 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
         if (it.type === 'plat') l.platforms.push(copy);
         else if (it.type === 'spike') l.spikes.push(copy);
         else if (it.type === 'trig') (l.triggers = l.triggers ?? []).push(copy);
+        else if (it.type === 'note') (l.notices = l.notices ?? []).push(copy as unknown as LevelNotice);
         else if (it.type === 'text') (l.texts = l.texts ?? []).push(copy);
         else l.pickups.push(copy);
       }
@@ -292,6 +295,7 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
       l.spikes = l.spikes.filter((s) => !ids.has(s.id));
       l.pickups = l.pickups.filter((k) => !ids.has(k.id));
       l.triggers = (l.triggers ?? []).filter((t) => !ids.has(t.id));
+      l.notices = (l.notices ?? []).filter((n) => !ids.has(n.id));
       l.texts = (l.texts ?? []).filter((t) => !ids.has(t.id));
     });
     setSel([]);
@@ -362,6 +366,15 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
         changed = true;
         break;
       }
+      case 'notice': {
+        const w = GRID * 4, h = GRID * 4;
+        const note: LevelNotice = { id: uid('note'), x: snapX(wx - w / 2), y: snapY(wy - h / 2), width: w, height: h, kind: 'location', title: 'НАЗВАНИЕ ЛОКАЦИИ', text: '', once: true };
+        (next.notices = next.notices ?? []).push(note);
+        setSel([note.id]);
+        setPanelOpen(true);
+        changed = true;
+        break;
+      }
       case 'start': next.start = { x: Math.max(0, snapX(wx - 16)), y: snapY(wy + 24) }; changed = true; break;
       case 'checkpoint': next.checkpoint = { x: Math.max(0, snapX(wx - 16)), y: snapY(wy + 24) }; changed = true; break;
       case 'exit':
@@ -371,12 +384,13 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
       case 'erase': {
         const its = itemsOf(next).filter((i) => inside(i, wx, wy, i.type === 'pick' ? 4 : 0));
         const target = its.find((i) => i.type === 'pick') ?? its.find((i) => i.type === 'text') ?? its.find((i) => i.type === 'spike')
-          ?? [...its].reverse().find((i) => i.type === 'plat') ?? its.find((i) => i.type === 'trig');
+          ?? [...its].reverse().find((i) => i.type === 'plat') ?? its.find((i) => i.type === 'trig') ?? its.find((i) => i.type === 'note');
         if (target) {
           next.platforms = next.platforms.filter((p) => p.id !== target.id);
           next.spikes = next.spikes.filter((s) => s.id !== target.id);
           next.pickups = next.pickups.filter((k) => k.id !== target.id);
           next.triggers = (next.triggers ?? []).filter((t) => t.id !== target.id);
+          next.notices = (next.notices ?? []).filter((n) => n.id !== target.id);
           next.texts = (next.texts ?? []).filter((t) => t.id !== target.id);
           changed = true;
         } else if (next.checkpoint && wx >= next.checkpoint.x && wx <= next.checkpoint.x + 32 && wy >= next.checkpoint.y - 48 && wy <= next.checkpoint.y) {
@@ -468,6 +482,7 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
         ?? rev.find((i) => i.type === 'spike' && inside(i, w.x, w.y))
         ?? rev.find((i) => i.type === 'plat' && !isFixed(i) && inside(i, w.x, w.y))
         ?? rev.find((i) => i.type === 'trig' && inside(i, w.x, w.y))
+        ?? rev.find((i) => i.type === 'note' && inside(i, w.x, w.y))
         ?? rev.find((i) => i.type === 'plat' && inside(i, w.x, w.y));
       if (hitItem) {
         if (!selRef.current.has(hitItem.id)) setSel([hitItem.id]);
@@ -519,7 +534,7 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
       if (dx !== 0 || dy !== 0) g.changed = true;
       return;
     }
-    if (g.type === 'paint' && !['start', 'checkpoint', 'exit', 'trigger'].includes(toolRef.current)) {
+    if (g.type === 'paint' && !['start', 'checkpoint', 'exit', 'trigger', 'notice'].includes(toolRef.current)) {
       if (paintAt(w.x, w.y)) g.changed = true;
     }
   };
@@ -643,6 +658,14 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
         const tw = ctx.measureText(`#${g}`).width;
         ctx.fillStyle = 'rgba(8,12,13,.8)'; ctx.fillRect(it.x, it.y - 13 / k, tw + 6 / k, 12 / k);
         ctx.fillStyle = '#ffd166'; ctx.fillText(`#${g}`, it.x + 3 / k, it.y - 3 / k);
+      }
+      for (const n of lvl.notices ?? []) {
+        const chosen = sel0.has(n.id);
+        ctx.fillStyle = 'rgba(110,200,255,.13)'; ctx.fillRect(n.x, n.y, n.width, n.height);
+        ctx.strokeStyle = '#6ec8ff'; ctx.lineWidth = (chosen ? 2.5 : 1.5) / k; ctx.setLineDash([5 / k, 4 / k]);
+        ctx.strokeRect(n.x, n.y, n.width, n.height); ctx.setLineDash([]);
+        ctx.fillStyle = '#6ec8ff'; ctx.font = `bold ${11 / k}px sans-serif`;
+        ctx.fillText(`${n.kind === 'hint' ? '💡' : '📍'} ${n.title}`, n.x + 2 / k, n.y - 4 / k);
       }
       const marker = (x: number, y: number, w: number, h: number, color: string, text: string) => {
         ctx.globalAlpha = .35; ctx.fillStyle = color; ctx.fillRect(x, y, w, h); ctx.globalAlpha = 1;

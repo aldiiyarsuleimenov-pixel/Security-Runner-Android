@@ -80,6 +80,7 @@ export function sanitizeLevel(raw: unknown, id: string, name: string): LevelData
     pickups: (l.pickups ?? []).slice(0, 500),
     texts: (l.texts ?? []).slice(0, 200).map((t) => ({ ...t, text: String(t.text).slice(0, 200), size: num(t.size, 20, 10, 64) })),
     triggers: (l.triggers ?? []).slice(0, 300),
+    notices: (l.notices ?? []).slice(0, 100).map((n) => ({ ...n, title: String(n.title).slice(0, 40), text: String(n.text).slice(0, 300), kind: n.kind === 'hint' ? 'hint' : 'location' })),
     images,
     bg: l.bg && images[l.bg] ? l.bg : undefined,
   });

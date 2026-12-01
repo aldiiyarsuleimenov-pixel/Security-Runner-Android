@@ -20,6 +20,19 @@ export interface LevelText {
   group?: string;
 }
 
+/** A zone that shows a banner when the player enters it: a location title or a hint box. */
+export interface LevelNotice {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  kind: "location" | "hint";
+  title: string;
+  text: string;
+  once: boolean;
+}
+
 export type TriggerAction = "move" | "rotate" | "hide" | "show" | "color";
 
 /** An invisible zone: when the player enters it, the action is applied to every object whose group equals `target`. */
@@ -62,6 +75,7 @@ export interface LevelData {
   pickups: LevelPickup[];
   texts?: LevelText[];
   triggers?: LevelTrigger[];
+  notices?: LevelNotice[];
   /** Embedded images (data URLs), referenced by id from `bg` and from platform `skin`. */
   images?: Record<string, string>;
   /** Image id used as the level background. */
@@ -70,7 +84,7 @@ export interface LevelData {
 
 /** Fill in fields that older saved levels do not have. */
 export function normalizeLevel(l: LevelData): LevelData {
-  return { ...l, texts: l.texts ?? [], triggers: l.triggers ?? [], images: l.images ?? {} };
+  return { ...l, texts: l.texts ?? [], triggers: l.triggers ?? [], notices: l.notices ?? [], images: l.images ?? {} };
 }
 
 /** Drop embedded images nothing refers to, so saved levels stay small. */
@@ -165,6 +179,7 @@ export function blankLevel(): LevelData {
     pickups: [],
     texts: [],
     triggers: [],
+    notices: [],
     images: {},
   };
 }

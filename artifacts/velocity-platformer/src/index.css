@@ -687,3 +687,16 @@ button:focus-visible { outline: 2px solid #64e4df; outline-offset: 3px; }
 .ach-toast small { display:block; font-size:9px; letter-spacing:.14em; text-transform:uppercase; color:#d9a441; }
 .ach-toast b { font-size:14px; }
 @keyframes achin { from { transform:translate(-50%,-14px); opacity:0; } to { transform:translate(-50%,0); opacity:1; } }
+
+/* ---------- Notices: location title and hint box ---------- */
+.notice-location { position:absolute; z-index:6; left:50%; top:20%; transform:translateX(-50%); width:min(620px,86vw); text-align:center; pointer-events:none; animation:nlLife 5.2s ease-in-out forwards; }
+.nl-title { font:800 clamp(18px,3.4vw,34px)/1.1 var(--app-font-display, var(--app-font-mono, sans-serif)); letter-spacing:.22em; text-transform:uppercase; color:#eaf0e2; text-shadow:0 0 16px rgba(120,200,255,.55), 0 2px 0 rgba(0,0,0,.6); animation:nlText 1.3s ease-out both; }
+.nl-line { height:2px; margin:10px auto 8px; width:100%; background:linear-gradient(90deg,transparent,#8fd3ff 20%,#eaf6ff 50%,#8fd3ff 80%,transparent); transform-origin:center; animation:nlLine 1.5s .15s cubic-bezier(.2,.8,.2,1) both; box-shadow:0 0 10px rgba(143,211,255,.7); }
+.nl-sub { font:600 clamp(10px,1.5vw,14px)/1.3 var(--app-font-mono, monospace); letter-spacing:.2em; text-transform:uppercase; color:#9fb3aa; animation:nlText 1.3s .5s ease-out both; }
+@keyframes nlText { from { opacity:0; } to { opacity:1; } }
+@keyframes nlLine { from { transform:scaleX(0); } to { transform:scaleX(1); } }
+@keyframes nlLife { 0%,82% { opacity:1; } 100% { opacity:0; } }
+.notice-hint { position:absolute; z-index:6; left:50%; top:13%; transform:translateX(-50%); width:min(460px,88vw); pointer-events:none; animation:nhLife 9s ease-in-out forwards; }
+.nh-tab { width:62%; margin:0 auto -1px; padding:6px 22px 7px; text-align:center; background:#d9a441; color:#14100a; font:800 12px/1.1 var(--app-font-mono, monospace); letter-spacing:.14em; text-transform:uppercase; clip-path:polygon(0 100%, 7% 0, 93% 0, 100% 100%); }
+.nh-body { padding:12px 16px 13px; background:rgba(8,13,14,.92); border:1px solid #d9a441; color:#e6ecdf; font:500 clamp(11px,1.6vw,14px)/1.45 var(--app-font-mono, monospace); box-shadow:0 0 20px rgba(0,0,0,.5); white-space:pre-wrap; }
+@keyframes nhLife { 0% { opacity:0; transform:translate(-50%,-10px); } 4%,92% { opacity:1; transform:translate(-50%,0); } 100% { opacity:0; transform:translate(-50%,0); } }

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { LevelData, LevelTrigger, TriggerAction } from './game/levels';
+import type { LevelData, LevelNotice, LevelTrigger, TriggerAction } from './game/levels';
 import { GRID } from './game/levels';
 
 const SWATCHES = ['#ff7a59', '#ffd166', '#7dff9b', '#65e4df', '#59b9ff', '#b48cff', '#ff6fb1', '#eff3dd', '#6a7e75', '#202a2c'];
@@ -53,6 +53,7 @@ export default function EditorPanel({ level, selIds, onApply, onPickImage, onClo
   const picks = level.pickups.filter((k) => ids.has(k.id));
   const texts = (level.texts ?? []).filter((t) => ids.has(t.id));
   const trigs = (level.triggers ?? []).filter((t) => ids.has(t.id));
+  const notes = (level.notices ?? []).filter((n) => ids.has(n.id));
   const groupable = plats.length + spikes.length + picks.length + texts.length;
   const firstGroup = [...plats, ...spikes, ...picks, ...texts].find((o) => o.group)?.group ?? '';
   const t0 = trigs[0];
@@ -60,6 +61,8 @@ export default function EditorPanel({ level, selIds, onApply, onPickImage, onClo
   const [group, setGroup] = useState(firstGroup);
   const [target, setTarget] = useState(t0?.target ?? '');
   const [textValue, setTextValue] = useState(texts[0]?.text ?? '');
+  const [noteTitle, setNoteTitle] = useState(notes[0]?.title ?? '');
+  const [noteText, setNoteText] = useState(notes[0]?.text ?? '');
 
   const forObjects = (fn: (o: { group?: string; color?: string }) => void) =>
     onApply((l) => {
@@ -67,6 +70,8 @@ export default function EditorPanel({ level, selIds, onApply, onPickImage, onClo
     });
   const forTriggers = (fn: (t: LevelTrigger) => void) =>
     onApply((l) => { for (const t of l.triggers ?? []) if (ids.has(t.id)) fn(t); });
+  const forNotes = (fn: (n: LevelNotice) => void) =>
+    onApply((l) => { for (const n of l.notices ?? []) if (ids.has(n.id)) fn(n); });
   const stepper = (label: string, value: string, minus: () => void, plus: () => void) => (
     <div className="ed-field">
       <span>{label}</span>
@@ -133,6 +138,35 @@ export default function EditorPanel({ level, selIds, onApply, onPickImage, onClo
           {stepper('Размер', String(texts[0].size),
             () => onApply((l) => { for (const t of l.texts ?? []) if (ids.has(t.id)) t.size = Math.max(10, t.size - 4); }),
             () => onApply((l) => { for (const t of l.texts ?? []) if (ids.has(t.id)) t.size = Math.min(64, t.size + 4); }))}
+        </>
+      )}
+
+      {notes[0] && (
+        <>
+          <div className="ed-field">
+            <span>Вид надписи</span>
+            <button className={`ed-tool ${notes[0].kind === 'location' ? 'is-on' : ''}`} onClick={() => forNotes((n) => { n.kind = 'location'; })}>📍 Локация</button>
+            <button className={`ed-tool ${notes[0].kind === 'hint' ? 'is-on' : ''}`} onClick={() => forNotes((n) => { n.kind = 'hint'; })}>💡 Подсказка</button>
+          </div>
+          <div className="ed-field">
+            <span>{notes[0].kind === 'hint' ? 'Заголовок' : 'Название'}</span>
+            <input value={noteTitle} maxLength={40} onChange={(e) => setNoteTitle(e.target.value)} />
+            <button className="ed-tool" onClick={() => forNotes((n) => { n.title = noteTitle; })}>✓</button>
+          </div>
+          <div className="ed-field">
+            <span>{notes[0].kind === 'hint' ? 'Текст подсказки' : 'Подпись (необязательно)'}</span>
+            <textarea rows={3} maxLength={300} value={noteText} onChange={(e) => setNoteText(e.target.value)} />
+            <button className="ed-tool" onClick={() => forNotes((n) => { n.text = noteText; })}>✓</button>
+          </div>
+          <div className="ed-field">
+            <span>Показывать</span>
+            <button className={`ed-tool ${notes[0].once ? 'is-on' : ''}`} onClick={() => forNotes((n) => { n.once = true; })}>1 раз</button>
+            <button className={`ed-tool ${!notes[0].once ? 'is-on' : ''}`} onClick={() => forNotes((n) => { n.once = false; })}>каждый вход</button>
+          </div>
+          {stepper('Зона: ширина', String(notes[0].width / GRID),
+            () => forNotes((n) => { n.width = Math.max(GRID, n.width - GRID); }), () => forNotes((n) => { n.width += GRID; }))}
+          {stepper('Зона: высота', String(notes[0].height / GRID),
+            () => forNotes((n) => { n.height = Math.max(GRID, n.height - GRID); }), () => forNotes((n) => { n.height += GRID; }))}
         </>
       )}
 
