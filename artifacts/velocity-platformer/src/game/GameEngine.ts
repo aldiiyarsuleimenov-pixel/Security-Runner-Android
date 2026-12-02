@@ -78,6 +78,9 @@ interface WorldCapture {
   pickups: GamePickup[];
   texts: GameText[];
   fired: string[];
+  kills?: number;
+  counters?: string[];
+  timers?: Record<string, number>;
 }
 
 export interface TrailGhost { x: number; y: number; width: number; height: number; age: number }
@@ -194,6 +197,10 @@ export class GameEngine {
   private texts: GameText[] = [];
   private triggers: LevelTrigger[] = [];
   private noticeInside = new Set<string>();
+  private kills = 0;
+  private counterFired = new Set<string>();
+  /** Time counters with a zone: seconds since the player entered it (absent = not started). */
+  private counterTimers = new Map<string, number>();
   private noticeShown = new Set<string>();
   private noticeQueue: LevelNotice[] = [];
   private fired = new Set<string>();
@@ -207,6 +214,7 @@ export class GameEngine {
   private sounds: string[] = [];
   private pending: Array<{ t: number; trig: LevelTrigger }> = [];
   private runTime = 0;
+  private lastDt = 0;
   private runStarted = false;
   private styleActive = false;
   private style = 0;
@@ -285,6 +293,7 @@ export class GameEngine {
     if (this.complete) return;
     const dt = clamp(dtSeconds, 0, 1 / 30);
     if (dt === 0) return;
+    this.lastDt = dt;
     if (!this.runStarted && (input.move !== 0 || input.jump || input.dash || input.slide || input.groundSlam)) this.runStarted = true;
     if (this.runStarted) this.runTime += dt;
     this.popups = this.popups.map((p) => ({ ...p, age: p.age + dt })).filter((p) => p.age < 6);
@@ -508,6 +517,7 @@ export class GameEngine {
     }
 
     this.updateTriggers();
+    this.updateCounters();
     this.updateNotices();
 
     if (
@@ -594,6 +604,9 @@ export class GameEngine {
     this.restoreWorld(null);
     this.noticeShown = new Set();
     this.noticeQueue = [];
+    this.kills = 0;
+    this.counterFired = new Set();
+    this.counterTimers = new Map();
     this.runTime = 0;
     this.runStarted = false;
     this.style = 0;
@@ -815,6 +828,34 @@ export class GameEngine {
     return out;
   }
 
+  /** Counters fire their linked trigger once, when enough enemies were destroyed / shards collected / seconds passed. */
+  private updateCounters(): void {
+    const counters = this.level.counters ?? [];
+    if (!counters.length) return;
+    for (const c of counters) {
+      if (this.counterFired.has(c.id)) continue;
+      let value: number;
+      if (c.kind === "time" && c.zw !== undefined && c.zh !== undefined) {
+        // Zone timer: starts when the player first steps into the zone and keeps running after they leave.
+        if (!this.counterTimers.has(c.id)) {
+          if (!overlaps(this.x, this.y, this.width, this.height, c.x - c.zw / 2, c.y - c.zh / 2, c.zw, c.zh)) continue;
+          this.counterTimers.set(c.id, 0);
+        } else {
+          this.counterTimers.set(c.id, (this.counterTimers.get(c.id) ?? 0) + this.lastDt);
+        }
+        value = this.counterTimers.get(c.id) ?? 0;
+      } else {
+        value = c.kind === "kills" ? this.kills : c.kind === "shards" ? this.score : this.runTime;
+      }
+      if (value < c.count) continue;
+      this.counterFired.add(c.id);
+      const trig = (this.level.triggers ?? []).find((t) => t.id === c.linked);
+      if (!trig) continue;
+      if ((trig.delay ?? 0) > 0.01) this.pending.push({ t: trig.delay ?? 0, trig });
+      else this.fireTrigger(trig);
+    }
+  }
+
   private updateNotices(): void {
     for (const n of this.level.notices ?? []) {
       const inZone = overlaps(this.x, this.y, this.width, this.height, n.x, n.y, n.width, n.height);
@@ -853,6 +894,7 @@ export class GameEngine {
     this.sound("hit");
     if (t.hp <= 0) {
       this.breakPlatform(t);
+      this.kills += 1;
       this.events.push("enemy-killed");
       // A ground slam is the harder, flashier kill.
       if (by === "slam") this.addStyle(200, "ТУРЕЛЬ СЛЭМОМ");
@@ -1021,6 +1063,9 @@ export class GameEngine {
       pickups: this.level.pickups.map((p) => ({ ...p, collected: false })),
       texts: (this.level.texts ?? []).map((t) => ({ ...t })),
       fired: [],
+      kills: 0,
+      counters: [],
+      timers: {},
     };
   }
 
@@ -1032,6 +1077,9 @@ export class GameEngine {
         pickups: this.pickups,
         texts: this.texts,
         fired: [...this.fired],
+        kills: this.kills,
+        counters: [...this.counterFired],
+        timers: Object.fromEntries(this.counterTimers),
       }),
     ) as WorldCapture;
   }
@@ -1050,6 +1098,9 @@ export class GameEngine {
     this.pickups = base.pickups.map((p) => ({ ...p, collected: collected.get(p.id) ?? false }));
     this.triggers = this.level.triggers ?? [];
     this.fired = new Set(base.fired);
+    this.kills = base.kills ?? 0;
+    this.counterFired = new Set(base.counters ?? []);
+    this.counterTimers = new Map(Object.entries(base.timers ?? {}));
     this.inside = new Set();
     this.noticeInside = new Set();
     this.pending = [];

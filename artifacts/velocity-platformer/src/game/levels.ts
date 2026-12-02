@@ -33,6 +33,24 @@ export interface LevelNotice {
   once: boolean;
 }
 
+/** Counts kills, seconds or shards; when the target is reached it fires the linked trigger once. */
+export interface LevelCounter {
+  id: string;
+  x: number;
+  y: number;
+  kind: "kills" | "time" | "shards";
+  /** Kills or shards needed, or seconds since the run started. */
+  count: number;
+  /** Id of the trigger to activate. */
+  linked: string;
+  /**
+   * Time counters only: size of the zone centred on (x, y). The countdown starts when the player enters it.
+   * Counters without a zone (older levels) count from the start of the run instead.
+   */
+  zw?: number;
+  zh?: number;
+}
+
 export type TriggerAction = "move" | "rotate" | "hide" | "show" | "color";
 
 /** An invisible zone: when the player enters it, the action is applied to every object whose group equals `target`. */
@@ -76,6 +94,7 @@ export interface LevelData {
   texts?: LevelText[];
   triggers?: LevelTrigger[];
   notices?: LevelNotice[];
+  counters?: LevelCounter[];
   /** Embedded images (data URLs), referenced by id from `bg` and from platform `skin`. */
   images?: Record<string, string>;
   /** Image id used as the level background. */
@@ -84,7 +103,7 @@ export interface LevelData {
 
 /** Fill in fields that older saved levels do not have. */
 export function normalizeLevel(l: LevelData): LevelData {
-  return { ...l, texts: l.texts ?? [], triggers: l.triggers ?? [], notices: l.notices ?? [], images: l.images ?? {} };
+  return { ...l, texts: l.texts ?? [], triggers: l.triggers ?? [], notices: l.notices ?? [], counters: l.counters ?? [], images: l.images ?? {} };
 }
 
 /** Drop embedded images nothing refers to, so saved levels stay small. */
@@ -180,6 +199,7 @@ export function blankLevel(): LevelData {
     texts: [],
     triggers: [],
     notices: [],
+    counters: [],
     images: {},
   };
 }

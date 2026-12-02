@@ -1106,7 +1106,9 @@ function App() {
     else setDevError(true);
   };
   useEffect(() => {
-    if (hud.complete && currentLevel.id === LEVEL_1.id && !level1Done) { markLevel1Done(); setLevel1Done(true); }
+    // The editor unlocks after the first level of the story (whatever it currently is) is cleared.
+    const firstOfStory = playModeRef.current.kind === 'story' && playModeRef.current.index === 0;
+    if (hud.complete && (currentLevel.id === LEVEL_1.id || firstOfStory) && !level1Done) { markLevel1Done(); setLevel1Done(true); }
   }, [hud.complete, currentLevel.id, level1Done]);
 
   // When a run ends: store the time / style records, or remember that a test run was cleared (needed to share online).
@@ -1189,7 +1191,7 @@ function App() {
         <button className="sr-menu-button" onClick={() => { const d = (window as unknown as { srDesktop?: { quit: () => void } }).srDesktop; if (d) d.quit(); else window.alert('Чтобы выйти из игры, закройте вкладку браузера.'); }}>ВЫХОД</button>
       </nav>
       <div className="sr-rooftop"><div className="sr-robot"><i /><b /><span /></div></div>
-      <div className="sr-version" onClick={tapVersion}>v1.7.0{devMode ? ' · DEV' : ''}{tapCount > 0 ? ` · ${tapCount}/5` : ''}</div>
+      <div className="sr-version" onClick={tapVersion}>v1.8.1{devMode ? ' · DEV' : ''}{tapCount > 0 ? ` · ${tapCount}/5` : ''}</div>
       {devDialog !== 'closed' && (
         <div className="sr-dev-dialog" role="dialog" aria-modal="true">
           <div className="sr-dev-card">
@@ -1368,7 +1370,7 @@ function App() {
           {published.length === 0 && <p className="ed-empty">Опубликованных уровней пока нет.</p>}
           {published.map((l) => (
             <div className="ed-row" key={l.id}>
-              <span>{l.name}{order.includes(l.id) ? ' · в сюжете' : ''}</span>
+              <span>{l.name}{STORY_LEVELS.some((x) => x.id === l.id) ? ' · заменяет встроенный' : ''}{order.includes(l.id) ? ' · в сюжете' : ''}</span>
               <button className="settings-trigger" onClick={() => startLevel(l, { kind: 'single' })}>Играть</button>
               {devMode && (order.includes(l.id)
                 ? <button className="settings-trigger" onClick={() => removeFromStory(l.id)}>Из сюжета</button>
@@ -1403,6 +1405,13 @@ function App() {
                   <span>{i + 1}. {l.name}{STORY_LEVELS.some((x) => x.id === l.id) ? ' (сюжетный)' : ''}</span>
                   <button className="settings-trigger" onClick={() => move(l.id, -1)} aria-label="Выше">▲</button>
                   <button className="settings-trigger" onClick={() => move(l.id, 1)} aria-label="Ниже">▼</button>
+                  <button className="settings-trigger" disabled={order.length <= 1} onClick={async () => { if (await askConfirm(`Убрать «${l.name}» из сюжета?`)) removeFromStory(l.id); }}>Убрать</button>
+                </div>
+              ))}
+              {STORY_LEVELS.filter((b) => !order.includes(b.id)).map((b) => (
+                <div className="ed-row" key={b.id}>
+                  <span>{b.name} · встроенный, не в сюжете</span>
+                  <button className="settings-trigger" onClick={() => addToStory(b.id)}>Вернуть в сюжет</button>
                 </div>
               ))}
             </>
@@ -1489,7 +1498,7 @@ function App() {
           <div className="arena-top-overlay">
             <div>
               <div className="stage-label">Сектор 01 / Линия сдерживания</div>
-              <div className="stage-title">{currentLevel.id === LEVEL_1.id ? <>ПРОРЫВ <em>ВПЕРЁД.</em></> : currentLevel.name}</div>
+              <div className="stage-title">{currentLevel.id === LEVEL_1.id && currentLevel.name === LEVEL_1.name ? <>ПРОРЫВ <em>ВПЕРЁД.</em></> : currentLevel.name}</div>
             </div>
             <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
               <div className="mission-tag">Достигни выхода</div>

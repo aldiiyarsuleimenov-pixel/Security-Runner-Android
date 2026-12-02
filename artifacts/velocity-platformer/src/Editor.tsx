@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type ChangeEvent, type PointerEvent as RPointerEvent } from 'react';
 import type { GamePlatform, GameRect } from './game/GameEngine';
-import { EXIT_HEIGHT, EXIT_WIDTH, FLOOR_Y, GRID, blankLevel, type LevelData, type LevelPickup, type LevelNotice, type LevelText, type LevelTrigger } from './game/levels';
+import { EXIT_HEIGHT, EXIT_WIDTH, FLOOR_Y, GRID, STORY_LEVELS, blankLevel, type LevelData, type LevelPickup, type LevelCounter, type LevelNotice, type LevelText, type LevelTrigger } from './game/levels';
 import { drawText, drawTiled, getImg, textBox } from './game/draw';
 import EditorPanel from './EditorPanel';
-import { deleteDraft, loadDrafts, publishLevel, saveDraft, wasTestCleared } from './game/levelStore';
+import { deleteDraft, findLevel, loadDrafts, publishLevel, saveDraft, wasTestCleared } from './game/levelStore';
 import { onlineEnabled } from './game/online';
 
-type Tool = 'hand' | 'select' | 'block' | 'half' | 'platform' | 'ground' | 'sbb' | 'fragile' | 'crumble' | 'turret' | 'spike' | 'pickup' | 'trigger' | 'notice' | 'text' | 'start' | 'checkpoint' | 'exit' | 'erase';
+type Tool = 'hand' | 'select' | 'block' | 'half' | 'platform' | 'ground' | 'sbb' | 'fragile' | 'crumble' | 'turret' | 'spike' | 'pickup' | 'trigger' | 'counter' | 'notice' | 'text' | 'start' | 'checkpoint' | 'exit' | 'erase';
 type Rot = 0 | 1 | 2 | 3;
 
 const TOOLS: Array<{ id: Tool; label: string }> = [
@@ -23,6 +23,7 @@ const TOOLS: Array<{ id: Tool; label: string }> = [
   { id: 'spike', label: '▲ Шип' },
   { id: 'pickup', label: '◆ Осколок' },
   { id: 'trigger', label: '⚡ Триггер' },
+  { id: 'counter', label: '⏱ Счётчик' },
   { id: 'notice', label: '💬 Надпись' },
   { id: 'text', label: 'T Текст' },
   { id: 'start', label: '⚑ Старт' },
@@ -42,7 +43,7 @@ const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
 const uid = (p: string) => `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 const clampZoom = (z: number) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z));
 
-interface Item { id: string; type: 'plat' | 'spike' | 'pick' | 'trig' | 'note' | 'text'; x: number; y: number; w: number; h: number; ref: GamePlatform | GameRect | LevelPickup | LevelTrigger | LevelNotice | LevelText }
+interface Item { id: string; type: 'plat' | 'spike' | 'pick' | 'trig' | 'note' | 'ctr' | 'text'; x: number; y: number; w: number; h: number; ref: GamePlatform | GameRect | LevelPickup | LevelTrigger | LevelNotice | LevelCounter | LevelText }
 
 function itemsOf(l: LevelData): Item[] {
   const out: Item[] = [];
@@ -50,6 +51,10 @@ function itemsOf(l: LevelData): Item[] {
   for (const s of l.spikes) out.push({ id: s.id, type: 'spike', x: s.x, y: s.y, w: s.width, h: s.height, ref: s });
   for (const k of l.pickups) out.push({ id: k.id, type: 'pick', x: k.x - 10, y: k.y - 10, w: 20, h: 20, ref: k });
   for (const t of l.triggers ?? []) out.push({ id: t.id, type: 'trig', x: t.x, y: t.y, w: t.width, h: t.height, ref: t });
+  for (const c of l.counters ?? []) {
+    const zone = c.kind === 'time' && c.zw !== undefined && c.zh !== undefined;
+    out.push({ id: c.id, type: 'ctr', x: zone ? c.x - c.zw! / 2 : c.x - 18, y: zone ? c.y - c.zh! / 2 : c.y - 18, w: zone ? c.zw! : 36, h: zone ? c.zh! : 36, ref: c });
+  }
   for (const n of l.notices ?? []) out.push({ id: n.id, type: 'note', x: n.x, y: n.y, w: n.width, h: n.height, ref: n });
   for (const t of l.texts ?? []) { const b = textBox(t.text, t.size); out.push({ id: t.id, type: 'text', x: t.x, y: t.y, w: b.w, h: b.h, ref: t }); }
   return out;
@@ -240,7 +245,12 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
         const vy = it.y + it.h / 2 - gy;
         const cx = cw ? gx - vy : gx + vy;
         const cy = cw ? gy + vx : gy - vx;
-        if (it.type === 'pick') { const p = it.ref as LevelPickup; p.x = snapX(cx); p.y = snapY(cy); continue; }
+        if (it.type === 'pick' || it.type === 'ctr') {
+          const p = it.ref as LevelPickup & Partial<LevelCounter>;
+          p.x = snapX(cx); p.y = snapY(cy);
+          if (it.type === 'ctr' && p.zw !== undefined && p.zh !== undefined) { const zw = p.zw; p.zw = p.zh; p.zh = zw; }
+          continue;
+        }
         const r = it.ref as GameRect;
         r.width = it.h; r.height = it.w;
         r.x = snapX(cx - it.h / 2); r.y = snapY(cy - it.w / 2);
@@ -254,7 +264,7 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
     const sum = Math.min(...its.map((i) => i.x)) + Math.max(...its.map((i) => i.x + i.w));
     mutate(() => {
       for (const it of its) {
-        if (it.type === 'pick') { const p = it.ref as LevelPickup; p.x = sum - p.x; continue; }
+        if (it.type === 'pick' || it.type === 'ctr') { const p = it.ref as LevelPickup; p.x = sum - p.x; continue; }
         if (it.type === 'text') { const t = it.ref as LevelText; t.x = sum - (t.x + it.w); continue; }
         const r = it.ref as GameRect;
         r.x = sum - (r.x + r.width);
@@ -281,6 +291,7 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
         else if (it.type === 'spike') l.spikes.push(copy);
         else if (it.type === 'trig') (l.triggers = l.triggers ?? []).push(copy);
         else if (it.type === 'note') (l.notices = l.notices ?? []).push(copy as unknown as LevelNotice);
+        else if (it.type === 'ctr') (l.counters = l.counters ?? []).push(copy as unknown as LevelCounter);
         else if (it.type === 'text') (l.texts = l.texts ?? []).push(copy);
         else l.pickups.push(copy);
       }
@@ -296,6 +307,7 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
       l.pickups = l.pickups.filter((k) => !ids.has(k.id));
       l.triggers = (l.triggers ?? []).filter((t) => !ids.has(t.id));
       l.notices = (l.notices ?? []).filter((n) => !ids.has(n.id));
+      l.counters = (l.counters ?? []).filter((c) => !ids.has(c.id));
       l.texts = (l.texts ?? []).filter((t) => !ids.has(t.id));
     });
     setSel([]);
@@ -366,6 +378,14 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
         changed = true;
         break;
       }
+      case 'counter': {
+        const ctr: LevelCounter = { id: uid('ctr'), x: Math.max(0, snapX(wx)), y: snapY(wy), kind: 'kills', count: 1, linked: next.triggers?.[0]?.id ?? '' };
+        (next.counters = next.counters ?? []).push(ctr);
+        setSel([ctr.id]);
+        setPanelOpen(true);
+        changed = true;
+        break;
+      }
       case 'notice': {
         const w = GRID * 4, h = GRID * 4;
         const note: LevelNotice = { id: uid('note'), x: snapX(wx - w / 2), y: snapY(wy - h / 2), width: w, height: h, kind: 'location', title: 'НАЗВАНИЕ ЛОКАЦИИ', text: '', once: true };
@@ -384,13 +404,14 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
       case 'erase': {
         const its = itemsOf(next).filter((i) => inside(i, wx, wy, i.type === 'pick' ? 4 : 0));
         const target = its.find((i) => i.type === 'pick') ?? its.find((i) => i.type === 'text') ?? its.find((i) => i.type === 'spike')
-          ?? [...its].reverse().find((i) => i.type === 'plat') ?? its.find((i) => i.type === 'trig') ?? its.find((i) => i.type === 'note');
+          ?? [...its].reverse().find((i) => i.type === 'plat') ?? its.find((i) => i.type === 'trig') ?? its.find((i) => i.type === 'note') ?? its.find((i) => i.type === 'ctr');
         if (target) {
           next.platforms = next.platforms.filter((p) => p.id !== target.id);
           next.spikes = next.spikes.filter((s) => s.id !== target.id);
           next.pickups = next.pickups.filter((k) => k.id !== target.id);
           next.triggers = (next.triggers ?? []).filter((t) => t.id !== target.id);
           next.notices = (next.notices ?? []).filter((n) => n.id !== target.id);
+          next.counters = (next.counters ?? []).filter((c) => c.id !== target.id);
           next.texts = (next.texts ?? []).filter((t) => t.id !== target.id);
           changed = true;
         } else if (next.checkpoint && wx >= next.checkpoint.x && wx <= next.checkpoint.x + 32 && wy >= next.checkpoint.y - 48 && wy <= next.checkpoint.y) {
@@ -478,6 +499,7 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
       const its = itemsOf(cur);
       const rev = [...its].reverse();
       const hitItem = rev.find((i) => i.type === 'pick' && inside(i, w.x, w.y, 6))
+        ?? rev.find((i) => i.type === 'ctr' && inside(i, w.x, w.y, 4))
         ?? rev.find((i) => i.type === 'text' && inside(i, w.x, w.y))
         ?? rev.find((i) => i.type === 'spike' && inside(i, w.x, w.y))
         ?? rev.find((i) => i.type === 'plat' && !isFixed(i) && inside(i, w.x, w.y))
@@ -534,7 +556,7 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
       if (dx !== 0 || dy !== 0) g.changed = true;
       return;
     }
-    if (g.type === 'paint' && !['start', 'checkpoint', 'exit', 'trigger', 'notice'].includes(toolRef.current)) {
+    if (g.type === 'paint' && !['start', 'checkpoint', 'exit', 'trigger', 'notice', 'counter'].includes(toolRef.current)) {
       if (paintAt(w.x, w.y)) g.changed = true;
     }
   };
@@ -635,13 +657,14 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
       // triggers: amber zones with a label and dashed links to the objects they control
       const sel0 = selRef.current;
       const objectsByGroup = (g: string) => itemsOf(lvl).filter((i) => i.type !== 'trig' && (i.ref as { group?: string }).group === g);
+      const trigNo = new Map((lvl.triggers ?? []).map((t, i) => [t.id, i + 1]));
       for (const t of lvl.triggers ?? []) {
         const chosen = sel0.has(t.id);
         ctx.fillStyle = 'rgba(255,209,102,.16)'; ctx.fillRect(t.x, t.y, t.width, t.height);
         ctx.strokeStyle = '#ffd166'; ctx.lineWidth = (chosen ? 2.5 : 1.5) / k; ctx.setLineDash([5 / k, 4 / k]);
         ctx.strokeRect(t.x, t.y, t.width, t.height); ctx.setLineDash([]);
         ctx.fillStyle = '#ffd166'; ctx.font = `bold ${11 / k}px sans-serif`;
-        ctx.fillText(`⚡ ${ACTION_LABEL[t.action] ?? t.action} → ${t.target || '?'}`, t.x + 2 / k, t.y - 4 / k);
+        ctx.fillText(`№${trigNo.get(t.id)} ⚡ ${ACTION_LABEL[t.action] ?? t.action} → ${t.target || '?'}`, t.x + 2 / k, t.y - 4 / k);
         if (t.target) {
           ctx.strokeStyle = chosen ? 'rgba(255,209,102,.9)' : 'rgba(255,209,102,.3)'; ctx.lineWidth = 1.5 / k; ctx.setLineDash([3 / k, 5 / k]);
           for (const o of objectsByGroup(t.target)) {
@@ -658,6 +681,25 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
         const tw = ctx.measureText(`#${g}`).width;
         ctx.fillStyle = 'rgba(8,12,13,.8)'; ctx.fillRect(it.x, it.y - 13 / k, tw + 6 / k, 12 / k);
         ctx.fillStyle = '#ffd166'; ctx.fillText(`#${g}`, it.x + 3 / k, it.y - 3 / k);
+      }
+      for (const c of lvl.counters ?? []) {
+        const chosen = sel0.has(c.id);
+        const linked = (lvl.triggers ?? []).find((t) => t.id === c.linked);
+        if (linked) {
+          ctx.strokeStyle = chosen ? 'rgba(255,140,90,.95)' : 'rgba(255,140,90,.4)'; ctx.lineWidth = 1.5 / k; ctx.setLineDash([3 / k, 5 / k]);
+          ctx.beginPath(); ctx.moveTo(c.x, c.y); ctx.lineTo(linked.x + linked.width / 2, linked.y + linked.height / 2); ctx.stroke(); ctx.setLineDash([]);
+        }
+        if (c.kind === 'time' && c.zw !== undefined && c.zh !== undefined) {
+          ctx.fillStyle = 'rgba(255,140,90,.1)'; ctx.fillRect(c.x - c.zw / 2, c.y - c.zh / 2, c.zw, c.zh);
+          ctx.strokeStyle = '#ff8c5a'; ctx.lineWidth = (chosen ? 2.5 : 1.5) / k; ctx.setLineDash([5 / k, 4 / k]);
+          ctx.strokeRect(c.x - c.zw / 2, c.y - c.zh / 2, c.zw, c.zh); ctx.setLineDash([]);
+        }
+        ctx.fillStyle = 'rgba(255,140,90,.2)'; ctx.fillRect(c.x - 18, c.y - 18, 36, 36);
+        ctx.strokeStyle = '#ff8c5a'; ctx.lineWidth = (chosen ? 2.5 : 1.5) / k; ctx.strokeRect(c.x - 18, c.y - 18, 36, 36);
+        ctx.fillStyle = '#ffb08a'; ctx.font = `bold ${11 / k}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(`${c.kind === 'kills' ? '☠' : c.kind === 'time' ? '⏱' : '◆'}${c.count}`, c.x, c.y);
+        ctx.fillText(linked ? `→№${(lvl.triggers ?? []).indexOf(linked) + 1}` : 'нет цели', c.x, c.y + 28 / k);
+        ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
       }
       for (const n of lvl.notices ?? []) {
         const chosen = sel0.has(n.id);
@@ -748,6 +790,9 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
     if (l.exit.x > l.worldWidth) return 'Выход находится за пределами уровня.';
     if (l.platforms.length === 0) return 'Добавьте хотя бы одну платформу или землю.';
     const groups = new Set([...l.platforms, ...l.spikes, ...l.pickups, ...(l.texts ?? [])].map((o) => o.group).filter(Boolean));
+    for (const c of l.counters ?? []) {
+      if (!(l.triggers ?? []).some((t) => t.id === c.linked)) return 'Счётчик не привязан к триггеру (выберите его в свойствах).';
+    }
     for (const t of l.triggers ?? []) {
       if (!t.target) return 'У триггера не задана цель (группа).';
       if (!groups.has(t.target)) return `Триггер ссылается на группу «${t.target}», в которой нет объектов.`;
@@ -813,6 +858,15 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
         </header>
         <div className="ed-list">
           <button className="sr-menu-button is-primary" onClick={() => onChange(blankLevel())}><span>＋</span> НОВЫЙ УРОВЕНЬ</button>
+          <p className="ed-empty" style={{ margin: '6px 0 0' }}>ВСТРОЕННЫЕ УРОВНИ</p>
+          {STORY_LEVELS.map((b) => (
+            <div className="ed-row" key={b.id}>
+              <span>{b.name} <small style={{ opacity: .6 }}>(встроенный)</small></span>
+              <button className="settings-trigger" onClick={() => { const c = clone(findLevel(b.id) ?? b); onChange({ ...c, id: blankLevel().id, name: `${c.name} (копия)` }); }}>Копия</button>
+              {isDev && <button className="settings-trigger" onClick={() => onChange(clone(findLevel(b.id) ?? b))}>Править оригинал</button>}
+            </div>
+          ))}
+          <p className="ed-empty" style={{ margin: '6px 0 0' }}>МОИ ЧЕРНОВИКИ</p>
           {drafts.length === 0 && <p className="ed-empty">Сохранённых черновиков пока нет.</p>}
           {drafts.map((d) => (
             <div className="ed-row" key={d.id}>

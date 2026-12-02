@@ -47,7 +47,8 @@ export function publishLevel(level: LevelData): boolean {
 }
 export function unpublishLevel(id: string) {
   write(KEY_PUBLISHED, read<LevelData[]>(KEY_PUBLISHED, []).filter((l) => l.id !== id));
-  setStoryOrder(getStoryOrder().filter((x) => x !== id));
+  // Removing the replacement of a built-in level brings the original back; it stays where it was in the story.
+  if (!STORY_LEVELS.some((l) => l.id === id)) setStoryOrder(getStoryOrder().filter((x) => x !== id));
 }
 
 /** Ordered list of level ids (story ids and published custom ids). */
@@ -57,14 +58,14 @@ export function getStoryOrder(): string[] {
   const base = stored ?? (BUNDLED_STORY.order.length ? BUNDLED_STORY.order : STORY_LEVELS.map((l) => l.id));
   const known = new Set([...STORY_LEVELS.map((l) => l.id), ...loadPublished().map((l) => l.id)]);
   const cleaned = base.filter((id) => known.has(id));
-  // Story levels can never be dropped from the sequence.
-  for (const l of STORY_LEVELS) if (!cleaned.includes(l.id)) cleaned.push(l.id);
-  return cleaned;
+  // The developer may take built-in levels out of the story, but the story is never empty.
+  return cleaned.length ? cleaned : STORY_LEVELS.map((l) => l.id);
 }
 export const setStoryOrder = (order: string[]) => write(KEY_ORDER, order);
 
 export function findLevel(id: string): LevelData | undefined {
-  return STORY_LEVELS.find((l) => l.id === id) ?? loadPublished().find((l) => l.id === id) ?? loadDrafts().find((l) => l.id === id);
+  // A published level with the id of a built-in one replaces it (this is how the developer edits level 1).
+  return loadPublished().find((l) => l.id === id) ?? STORY_LEVELS.find((l) => l.id === id) ?? loadDrafts().find((l) => l.id === id);
 }
 export function storySequence(): LevelData[] {
   return getStoryOrder().map(findLevel).filter((l): l is LevelData => !!l);
@@ -105,7 +106,7 @@ export function recordRun(levelId: string, time: number, style: number, styleAct
 
 /** Short hash of everything that affects how a level plays (not its name or images). */
 export function levelFingerprint(l: LevelData): string {
-  const text = JSON.stringify([l.worldWidth, l.start, l.checkpoint, l.exit, l.platforms, l.spikes, l.pickups, l.texts, l.triggers]);
+  const text = JSON.stringify([l.worldWidth, l.start, l.checkpoint, l.exit, l.platforms, l.spikes, l.pickups, l.texts, l.triggers, l.counters]);
   let h = 5381;
   for (let i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
   return `${text.length}:${h}`;

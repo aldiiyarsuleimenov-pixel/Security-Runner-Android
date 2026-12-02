@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { LevelData, LevelNotice, LevelTrigger, TriggerAction } from './game/levels';
+import type { LevelCounter, LevelData, LevelNotice, LevelTrigger, TriggerAction } from './game/levels';
 import { GRID } from './game/levels';
 
 const SWATCHES = ['#ff7a59', '#ffd166', '#7dff9b', '#65e4df', '#59b9ff', '#b48cff', '#ff6fb1', '#eff3dd', '#6a7e75', '#202a2c'];
@@ -54,6 +54,7 @@ export default function EditorPanel({ level, selIds, onApply, onPickImage, onClo
   const texts = (level.texts ?? []).filter((t) => ids.has(t.id));
   const trigs = (level.triggers ?? []).filter((t) => ids.has(t.id));
   const notes = (level.notices ?? []).filter((n) => ids.has(n.id));
+  const ctrs = (level.counters ?? []).filter((c) => ids.has(c.id));
   const groupable = plats.length + spikes.length + picks.length + texts.length;
   const firstGroup = [...plats, ...spikes, ...picks, ...texts].find((o) => o.group)?.group ?? '';
   const t0 = trigs[0];
@@ -70,6 +71,8 @@ export default function EditorPanel({ level, selIds, onApply, onPickImage, onClo
     });
   const forTriggers = (fn: (t: LevelTrigger) => void) =>
     onApply((l) => { for (const t of l.triggers ?? []) if (ids.has(t.id)) fn(t); });
+  const forCtrs = (fn: (c: LevelCounter) => void) =>
+    onApply((l) => { for (const c of l.counters ?? []) if (ids.has(c.id)) fn(c); });
   const forNotes = (fn: (n: LevelNotice) => void) =>
     onApply((l) => { for (const n of l.notices ?? []) if (ids.has(n.id)) fn(n); });
   const stepper = (label: string, value: string, minus: () => void, plus: () => void) => (
@@ -138,6 +141,40 @@ export default function EditorPanel({ level, selIds, onApply, onPickImage, onClo
           {stepper('Размер', String(texts[0].size),
             () => onApply((l) => { for (const t of l.texts ?? []) if (ids.has(t.id)) t.size = Math.max(10, t.size - 4); }),
             () => onApply((l) => { for (const t of l.texts ?? []) if (ids.has(t.id)) t.size = Math.min(64, t.size + 4); }))}
+        </>
+      )}
+
+      {ctrs[0] && (
+        <>
+          <div className="ed-field">
+            <span>Считает</span>
+            <button className={`ed-tool ${ctrs[0].kind === 'kills' ? 'is-on' : ''}`} onClick={() => forCtrs((c) => { c.kind = 'kills'; })}>☠ Убийства</button>
+            <button className={`ed-tool ${ctrs[0].kind === 'time' ? 'is-on' : ''}`} onClick={() => forCtrs((c) => { c.kind = 'time'; if (c.zw === undefined) c.zw = GRID * 4; if (c.zh === undefined) c.zh = GRID * 4; })}>⏱ Время</button>
+            <button className={`ed-tool ${ctrs[0].kind === 'shards' ? 'is-on' : ''}`} onClick={() => forCtrs((c) => { c.kind = 'shards'; })}>◆ Осколки</button>
+          </div>
+          <NumField
+            label={ctrs[0].kind === 'kills' ? 'Сколько убийств' : ctrs[0].kind === 'time' ? (ctrs[0].zw !== undefined ? 'Секунд после входа в зону' : 'Секунд от начала забега') : 'Сколько осколков'}
+            value={ctrs[0].count} min={1} step={ctrs[0].kind === 'time' ? 0.5 : 1} onCommit={(n) => forCtrs((c) => { c.count = n; })}
+          />
+          {ctrs[0].kind === 'time' && ctrs[0].zw !== undefined && ctrs[0].zh !== undefined && (
+            <>
+              <div className="ed-hint">Отсчёт начнётся, когда игрок войдёт в оранжевую зону, и идёт дальше, даже если он выйдет.</div>
+              {stepper('Зона: ширина', String(ctrs[0].zw / GRID),
+                () => forCtrs((c) => { c.zw = Math.max(GRID, (c.zw ?? GRID * 4) - GRID); }), () => forCtrs((c) => { c.zw = (c.zw ?? GRID * 4) + GRID; }))}
+              {stepper('Зона: высота', String(ctrs[0].zh / GRID),
+                () => forCtrs((c) => { c.zh = Math.max(GRID, (c.zh ?? GRID * 4) - GRID); }), () => forCtrs((c) => { c.zh = (c.zh ?? GRID * 4) + GRID; }))}
+            </>
+          )}
+          <div className="ed-field"><span>Активирует триггер</span></div>
+          <div className="ed-swatches">
+            {(level.triggers ?? []).length === 0 && <span className="ed-hint">Сначала поставьте триггер ⚡: счётчик запускает его.</span>}
+            {(level.triggers ?? []).map((t, i) => (
+              <button key={t.id} className={`ed-tool ${ctrs[0].linked === t.id ? 'is-on' : ''}`} onClick={() => forCtrs((c) => { c.linked = t.id; })}>
+                №{i + 1} {t.action} → {t.target || '?'}
+              </button>
+            ))}
+          </div>
+          <div className="ed-hint">Счётчик срабатывает один раз. Привязанный триггер может стоять где угодно: его зона не нужна.</div>
         </>
       )}
 
