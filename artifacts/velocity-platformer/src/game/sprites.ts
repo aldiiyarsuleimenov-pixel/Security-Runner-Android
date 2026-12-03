@@ -52,3 +52,61 @@ export function pickPlayerFrame(p: {
   const fps = 7 + Math.min(8, Math.abs(p.vx) / 60);
   return `run_${Math.floor(clock * fps) % 8}`;
 }
+
+// ---------- turret frames and the platform sprite ----------
+const turretUrls = (import.meta as unknown as { glob: (p: string, o: object) => Record<string, string> }).glob("../assets/turret/*.png", {
+  eager: true, query: "?url", import: "default",
+});
+const turretFrames = new Map<string, HTMLImageElement>();
+for (const [path, url] of Object.entries(turretUrls)) {
+  const img = new Image();
+  img.src = url;
+  turretFrames.set(path.split("/").pop()!.replace(".png", ""), img);
+}
+/** Turret frames are 135x119 with the barrel pointing down and the pivot (the lens) at (67.5, 40.5). */
+export const TURRET_FRAME = { w: 135, h: 119, px: 67.5, py: 40.5 };
+
+export function turretFrame(name: string): HTMLImageElement | null {
+  const img = turretFrames.get(name);
+  return img && img.complete && img.naturalWidth > 0 ? img : null;
+}
+
+export function pickTurretFrame(t: { aimOn?: boolean; locked?: boolean; flash?: number }, clock: number): string {
+  if ((t.flash ?? 0) > 0) return `turret_fire_${Math.min(4, Math.floor((1 - (t.flash ?? 0) / 0.22) * 5))}`;
+  if (t.locked) return `turret_charge_${Math.floor(clock * 14) % 5}`;
+  if (t.aimOn) return `turret_aim_${Math.floor(clock * 9) % 5}`;
+  return `turret_idle_${Math.floor(clock * 4) % 5}`;
+}
+
+const propUrls = (import.meta as unknown as { glob: (p: string, o: object) => Record<string, string> }).glob("../assets/props/*.png", {
+  eager: true, query: "?url", import: "default",
+});
+const propImages = new Map<string, HTMLImageElement>();
+for (const [path, url] of Object.entries(propUrls)) {
+  const img = new Image();
+  img.src = url;
+  propImages.set(path.split("/").pop()!.replace(".png", ""), img);
+}
+/** Platform sprite: `body` is the height of the slab (thrusters hang below it), `cap` the width of each end piece. */
+export const PLATFORM_SPRITE = { w: 480, h: 108, body: 80, cap: 59 };
+export function platformSprite(): HTMLImageElement | null {
+  const img = propImages.get("platform");
+  return img && img.complete && img.naturalWidth > 0 ? img : null;
+}
+
+/** Draws the hovering platform sprite over a platform rectangle: the end caps keep their shape, the middle stretches. */
+export function drawPlatformSprite(ctx: CanvasRenderingContext2D, img: HTMLImageElement, x: number, y: number, w: number, h: number): void {
+  const S = PLATFORM_SPRITE;
+  const s = Math.min(h / S.body, w / S.w);
+  const dw = S.w * s;
+  const dh = S.h * s;
+  ctx.imageSmoothingEnabled = false;
+  if (w <= dw + 1) {
+    ctx.drawImage(img, x + (w - dw) / 2, y, dw, dh);
+    return;
+  }
+  const cap = S.cap * s;
+  ctx.drawImage(img, 0, 0, S.cap, S.h, x, y, cap, dh);
+  ctx.drawImage(img, S.cap, 0, S.w - 2 * S.cap, S.h, x + cap, y, w - 2 * cap, dh);
+  ctx.drawImage(img, S.w - S.cap, 0, S.cap, S.h, x + w - cap, y, cap, dh);
+}

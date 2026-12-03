@@ -11,7 +11,8 @@ import { GameEngine } from './game/GameEngine';
 import Editor from './Editor';
 import { drawText, drawTiled, getImg, hashId, spinAround } from './game/draw';
 import { playSound } from './game/audio';
-import { pickPlayerFrame, playerFrame } from './game/sprites';
+import { drawPlatformSprite, pickPlayerFrame, pickTurretFrame, platformSprite, playerFrame, TURRET_FRAME, turretFrame } from './game/sprites';
+import { applyMusic, refreshMusicVolume, stopMusic } from './game/music';
 import { rankFor } from './game/styleRanks';
 import { prologueLevelIds } from './game/levelStore';
 import { ACHIEVEMENTS, markStyleImproved, styleImprovedOn, unlockAchievement, unlockedAchievements } from './game/achievements';
@@ -37,6 +38,7 @@ type Rect = {
   id: string | number; x: number; y: number; width: number; height: number; kind?: string; dir?: 0 | 1 | 2 | 3;
   skin?: string; color?: string; hidden?: boolean; spin?: number;
   alpha?: number; colorFrom?: string; colorK?: number;
+  locked?: boolean; hung?: boolean; spinPivot?: { x: number; y: number };
   crumbleT?: number; hp?: number; aim?: number; aimOn?: boolean; locked?: boolean; beam?: number; pulse?: number; flash?: number; hitFlash?: number;
 };
 type Snapshot = {
@@ -51,6 +53,8 @@ type Snapshot = {
   pickups: { id: string | number; x: number; y: number; size: number; collected: boolean; color?: string; colorFrom?: string; colorK?: number; alpha?: number; hidden?: boolean }[];
   texts: { id: string; x: number; y: number; text: string; size: number; color: string; colorFrom?: string; colorK?: number; alpha?: number; hidden?: boolean }[];
   time: number; timerRunning: boolean; style: number; styleActive: boolean; slamBounce: boolean;
+  interactHint: string | null;
+  interactables: { id: string; x: number; y: number; kind: 'button' | 'lever'; on: boolean; flash: number }[];
   popups: { id: number; x: number; y: number; text: string; amount: number; age: number }[];
   bg?: string; images: Record<string, string>;
   techFlash: number; techKind: string; trail: { x: number; y: number; width: number; height: number; age: number }[];
@@ -60,15 +64,15 @@ type Snapshot = {
   health: number; maxHealth: number; dashEnergy: number; maxDashEnergy: number; controlsLocked: boolean;
 };
 
-type BindingName = 'left' | 'right' | 'jump' | 'dash' | 'slide' | 'slam';
+type BindingName = 'left' | 'right' | 'jump' | 'dash' | 'slide' | 'slam' | 'interact';
 type Bindings = Record<BindingName, string>;
-type ControlName = 'joystick' | 'jump' | 'dash' | 'slide' | 'slam';
+type ControlName = 'joystick' | 'jump' | 'dash' | 'slide' | 'slam' | 'interact';
 type ActionControlName = Exclude<ControlName, 'joystick'>;
 type ControlPosition = { x: number; y: number; scale: number };
 type ControlLayout = Record<ControlName, ControlPosition>;
 type ControlGroup = keyof ControlLayout;
 const DEFAULT_BINDINGS: Bindings = {
-  left: 'KeyA', right: 'KeyD', jump: 'Space', dash: 'ShiftLeft', slide: 'ControlLeft', slam: 'KeyS',
+  left: 'KeyA', right: 'KeyD', jump: 'Space', dash: 'ShiftLeft', slide: 'ControlLeft', slam: 'KeyS', interact: 'KeyE',
 };
 const DEFAULT_CONTROL_LAYOUT: ControlLayout = {
   joystick: { x: 10, y: 84, scale: 1 },
@@ -76,17 +80,19 @@ const DEFAULT_CONTROL_LAYOUT: ControlLayout = {
   dash: { x: 96, y: 74, scale: 1 },
   slide: { x: 84, y: 92, scale: 1 },
   slam: { x: 96, y: 92, scale: 1 },
+  interact: { x: 72, y: 83, scale: 1 },
 };
 const TOUCH_BUTTONS: Array<{ name: ActionControlName; abbreviation: string; label: string }> = [
   { name: 'jump', abbreviation: 'ПР', label: 'ПРЫЖОК' },
   { name: 'dash', abbreviation: 'Р', label: 'РЫВОК' },
   { name: 'slide', abbreviation: 'СЛ', label: 'СЛАЙД 5С' },
   { name: 'slam', abbreviation: 'УД', label: 'ГР. СЛЭМ' },
+  { name: 'interact', abbreviation: 'E', label: 'ДЕЙСТВИЕ' },
 ];
 const BINDING_LABELS: Record<BindingName, string> = {
-  left: 'Влево', right: 'Вправо', jump: 'Прыжок', dash: 'Рывок', slide: 'Слайд', slam: 'Удар вниз',
+  left: 'Влево', right: 'Вправо', jump: 'Прыжок', dash: 'Рывок', slide: 'Слайд', slam: 'Удар вниз', interact: 'Действие',
 };
-const BINDING_ORDER: BindingName[] = ['left', 'right', 'jump', 'dash', 'slide', 'slam'];
+const BINDING_ORDER: BindingName[] = ['left', 'right', 'jump', 'dash', 'slide', 'slam', 'interact'];
 const KEY_NAMES: Record<string, string> = {
   Space: 'ПРОБЕЛ', ShiftLeft: 'ЛЕВЫЙ SHIFT', ShiftRight: 'ПРАВЫЙ SHIFT',
   ControlLeft: 'ЛЕВЫЙ CTRL', ControlRight: 'ПРАВЫЙ CTRL', ArrowLeft: '←', ArrowRight: '→',
@@ -110,6 +116,7 @@ function loadSettings(): { bindings: Bindings; sensitivity: number; controlLayou
       dash: { x: 6, y: -10 },
       slide: { x: -6, y: 8 },
       slam: { x: 6, y: 8 },
+      interact: { x: -18, y: -1 },
     };
     const coordinate = (value: unknown, fallbackValue: number) => (
       typeof value === 'number' && Number.isFinite(value)
@@ -148,6 +155,7 @@ function loadSettings(): { bindings: Bindings; sensitivity: number; controlLayou
         dash: readPosition('dash'),
         slide: readPosition('slide'),
         slam: readPosition('slam'),
+        interact: readPosition('interact'),
       },
     };
   } catch {
@@ -231,6 +239,75 @@ function drawIron(ctx: CanvasRenderingContext2D, x0: number, y: number, w: numbe
 }
 
 /** Turret body with a barrel that follows the locked-on target. */
+/** Steel door: green light = the interact key opens it, blinking red = only a trigger can. */
+function drawDoor(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, locked: boolean, clock: number) {
+  const g = ctx.createLinearGradient(x, 0, x + w, 0);
+  g.addColorStop(0, '#586468'); g.addColorStop(.5, '#8c9a9d'); g.addColorStop(1, '#465156');
+  ctx.fillStyle = g; ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.lineWidth = 1.5; ctx.strokeRect(x + .75, y + .75, w - 1.5, h - 1.5);
+  ctx.fillStyle = 'rgba(240,190,60,.55)';
+  for (let sy = y + h - 18; sy < y + h - 3; sy += 8) ctx.fillRect(x + 2, sy, Math.max(0, w - 4), 4);
+  ctx.strokeStyle = 'rgba(0,0,0,.35)'; ctx.lineWidth = 1;
+  for (let sy = y + 24; sy < y + h - 26; sy += 24) { ctx.beginPath(); ctx.moveTo(x + 2, sy); ctx.lineTo(x + w - 2, sy); ctx.stroke(); }
+  ctx.fillStyle = !locked ? '#4dff9a' : (Math.sin(clock * 6) > 0 ? '#ff4a3a' : '#7a2018');
+  ctx.fillRect(x + w / 2 - 3, y + 8, 6, 6);
+}
+
+/** Crate; while it hangs a chain runs up to the top of the screen. */
+function drawCrate(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, hung: boolean) {
+  if (hung) {
+    ctx.strokeStyle = '#8f9a9c'; ctx.lineWidth = 1.5;
+    for (let cy = y - 8; cy > -8; cy -= 8) ctx.strokeRect(x + w / 2 - 2.5, cy, 5, 7);
+  }
+  ctx.fillStyle = '#7a5a34'; ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = '#2a1d0e'; ctx.lineWidth = 2; ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
+  ctx.strokeStyle = 'rgba(30,20,8,.65)'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(x + 3, y + 3); ctx.lineTo(x + w - 3, y + h - 3); ctx.moveTo(x + w - 3, y + 3); ctx.lineTo(x + 3, y + h - 3); ctx.stroke();
+  ctx.fillStyle = '#aab3b5';
+  for (const [cx2, cy2] of [[x + 3, y + 3], [x + w - 7, y + 3], [x + 3, y + h - 7], [x + w - 7, y + h - 7]]) ctx.fillRect(cx2, cy2, 4, 4);
+}
+
+function drawPipe(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
+  const horizontal = w >= h;
+  const g = horizontal ? ctx.createLinearGradient(0, y, 0, y + h) : ctx.createLinearGradient(x, 0, x + w, 0);
+  g.addColorStop(0, '#4d5b60'); g.addColorStop(.35, '#a3b2b6'); g.addColorStop(1, '#3c474b');
+  ctx.fillStyle = g; ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = 'rgba(20,28,30,.55)';
+  if (horizontal) { for (let px = x + 16; px < x + w - 6; px += 40) ctx.fillRect(px, y, 4, h); ctx.fillRect(x, y, 4, h); ctx.fillRect(x + w - 4, y, 4, h); }
+  else { for (let py = y + 16; py < y + h - 6; py += 40) ctx.fillRect(x, py, w, 4); ctx.fillRect(x, y, w, 4); ctx.fillRect(x, y + h - 4, w, 4); }
+  ctx.strokeStyle = 'rgba(0,0,0,.5)'; ctx.lineWidth = 1; ctx.strokeRect(x + .5, y + .5, w - 1, h - 1);
+}
+
+/** Crane platform: a plank on two cables; a trigger or lever can move it. */
+function drawCrane(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
+  ctx.strokeStyle = '#9aa7aa'; ctx.lineWidth = 1.5;
+  for (const cx2 of [x + 6, x + w - 6]) { ctx.beginPath(); ctx.moveTo(cx2, 0); ctx.lineTo(cx2, y); ctx.stroke(); }
+  ctx.fillStyle = '#42535a'; ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = '#e0b43c';
+  for (let sx = x + 4; sx < x + w - 10; sx += 16) { ctx.beginPath(); ctx.moveTo(sx, y + h - 3); ctx.lineTo(sx + 6, y + 3); ctx.lineTo(sx + 11, y + 3); ctx.lineTo(sx + 5, y + h - 3); ctx.fill(); }
+  ctx.fillStyle = '#8fa0a4'; ctx.fillRect(x, y, w, 2);
+  ctx.strokeStyle = '#0d1213'; ctx.lineWidth = 1.5; ctx.strokeRect(x + .75, y + .75, w - 1.5, h - 1.5);
+}
+
+function drawInteractable(ctx: CanvasRenderingContext2D, it: { kind: 'button' | 'lever'; x: number; y: number; on: boolean; flash: number }) {
+  if (it.kind === 'button') {
+    ctx.fillStyle = '#2b3537'; ctx.fillRect(it.x, it.y + 12, 28, 8);
+    ctx.fillStyle = '#586468'; ctx.fillRect(it.x + 1, it.y + 12, 26, 2);
+    ctx.fillStyle = it.flash > 0 ? '#ff9d6e' : '#d9433a';
+    const top = it.flash > 0 ? it.y + 9 : it.y + 4;
+    ctx.beginPath(); ctx.ellipse(it.x + 14, top + 5, 10, 5, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.fillRect(it.x + 8, top + 2, 6, 2);
+  } else {
+    ctx.fillStyle = '#2b3537'; ctx.fillRect(it.x, it.y + 32, 24, 8);
+    ctx.fillStyle = '#586468'; ctx.fillRect(it.x + 1, it.y + 32, 22, 2);
+    const ex = it.on ? it.x + 21 : it.x + 3;
+    ctx.strokeStyle = '#9aa7aa'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(it.x + 12, it.y + 32); ctx.lineTo(ex, it.y + 9); ctx.stroke();
+    ctx.fillStyle = it.on ? '#4dff9a' : '#d9433a';
+    ctx.beginPath(); ctx.arc(ex, it.y + 8, 5, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
 function drawTurret(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, t: Rect, clock: number) {
   const cx = x + w / 2, cy = y + h / 2;
   ctx.fillStyle = '#243033';
@@ -239,18 +316,30 @@ function drawTurret(ctx: CanvasRenderingContext2D, x: number, y: number, w: numb
   ctx.fillRect(x, y, w, 4);
   ctx.strokeStyle = '#0d1213'; ctx.lineWidth = 2;
   ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.rotate(t.aim ?? -Math.PI / 2);
-  ctx.fillStyle = t.locked ? '#ff5a3d' : '#6c7f84';
-  ctx.fillRect(2, -4, w * .62, 8);
-  ctx.restore();
-  ctx.fillStyle = '#10181a';
-  ctx.beginPath(); ctx.arc(cx, cy, 9, 0, Math.PI * 2); ctx.fill();
-  const lit = t.aimOn || (t.flash ?? 0) > 0;
-  ctx.fillStyle = lit ? (t.locked ? '#ffffff' : '#ff3d2e') : '#4a5558';
-  if (lit && !t.locked && !(t.pulse && t.pulse > 0)) ctx.fillStyle = '#7a2a24';
-  ctx.beginPath(); ctx.arc(cx, cy, 4.5, 0, Math.PI * 2); ctx.fill();
+  const sprite = turretFrame(pickTurretFrame(t, clock));
+  if (sprite) {
+    // The sprite's barrel points down; rotate it so it points along the aim direction.
+    const k = 0.95;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate((t.aim ?? -Math.PI / 2) - Math.PI / 2);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(sprite, -TURRET_FRAME.px * k, -TURRET_FRAME.py * k, TURRET_FRAME.w * k, TURRET_FRAME.h * k);
+    ctx.restore();
+  } else {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(t.aim ?? -Math.PI / 2);
+    ctx.fillStyle = t.locked ? '#ff5a3d' : '#6c7f84';
+    ctx.fillRect(2, -4, w * .62, 8);
+    ctx.restore();
+    ctx.fillStyle = '#10181a';
+    ctx.beginPath(); ctx.arc(cx, cy, 9, 0, Math.PI * 2); ctx.fill();
+    const lit = t.aimOn || (t.flash ?? 0) > 0;
+    ctx.fillStyle = lit ? (t.locked ? '#ffffff' : '#ff3d2e') : '#4a5558';
+    if (lit && !t.locked && !(t.pulse && t.pulse > 0)) ctx.fillStyle = '#7a2a24';
+    ctx.beginPath(); ctx.arc(cx, cy, 4.5, 0, Math.PI * 2); ctx.fill();
+  }
   const hp = t.hp ?? 6;
   if (hp < 6) {
     ctx.fillStyle = 'rgba(8,12,13,.8)'; ctx.fillRect(x, y - 9, w, 6);
@@ -361,10 +450,18 @@ function drawArena(canvas: HTMLCanvasElement, snap: Snapshot, clock: number) {
     if (x + platform.width < -100 || x > vw + 100) continue;
     ctx.save();
     ctx.globalAlpha = platform.alpha ?? 1;
-    spinAround(ctx, x, platform.y, platform.width, platform.height, platform.spin);
+    spinAround(ctx, x, platform.y, platform.width, platform.height, platform.spin, platform.spinPivot ? { x: worldX(platform.spinPivot.x), y: platform.spinPivot.y } : undefined);
     if (platform.kind === 'sbb') { drawSbb(ctx, x, platform.y, platform.width, platform.height, clock, hashId(platform.id)); ctx.restore(); continue; }
     if (platform.kind === 'fragile' || platform.kind === 'crumble') { drawIron(ctx, x, platform.y, platform.width, platform.height, platform.kind, platform.crumbleT, clock); ctx.restore(); continue; }
     if (platform.kind === 'turret') { drawTurret(ctx, x, platform.y, platform.width, platform.height, platform, clock); ctx.restore(); continue; }
+    if (platform.kind === 'door') { drawDoor(ctx, x, platform.y, platform.width, platform.height, !!platform.locked, clock); ctx.restore(); continue; }
+    if (platform.kind === 'crate') { drawCrate(ctx, x, platform.y, platform.width, platform.height, !!platform.hung); ctx.restore(); continue; }
+    if (platform.kind === 'pipe') { drawPipe(ctx, x, platform.y, platform.width, platform.height); ctx.restore(); continue; }
+    if (platform.kind === 'crane') { drawCrane(ctx, x, platform.y, platform.width, platform.height); ctx.restore(); continue; }
+    if (platform.kind === 'platform' && !platform.skin && !platform.color && !platform.colorFrom) {
+      const sprite = platformSprite();
+      if (sprite) { drawPlatformSprite(ctx, sprite, x, platform.y, platform.width, platform.height); ctx.restore(); continue; }
+    }
     const skin = getImg(platform.skin ? snap.images[platform.skin] : undefined);
     const isSolid = platform.kind === 'block' || platform.kind === 'half';
     if (skin) {
@@ -493,6 +590,13 @@ function drawArena(canvas: HTMLCanvasElement, snap: Snapshot, clock: number) {
     ctx.fillStyle = '#eff3dd';
     ctx.fillRect(-size * .2, -size * .2, size * .4, size * .4);
     ctx.restore();
+  }
+
+  // Buttons and levers.
+  for (const it of snap.interactables) {
+    const ix = worldX(it.x);
+    if (ix < -60 || ix > vw + 60) continue;
+    drawInteractable(ctx, { ...it, x: ix });
   }
 
   // Free text placed by the level author.
@@ -678,7 +782,7 @@ function App() {
   const captureRef = useRef<BindingName | null>(null);
   const [hud, setHud] = useState({
     score: 0, deaths: 0, progress: 0, complete: false,
-    health: 100, maxHealth: 100, dashEnergy: 100, maxDashEnergy: 100, controlsLocked: false, style: 0, styleActive: false, styleLog: [] as { id: number; text: string; amount: number; age: number }[],
+    health: 100, maxHealth: 100, dashEnergy: 100, maxDashEnergy: 100, controlsLocked: false, style: 0, styleActive: false, interactHint: null as string | null, styleLog: [] as { id: number; text: string; amount: number; age: number }[],
   });
   const [activeTouches, setActiveTouches] = useState<Set<string>>(new Set());
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -781,6 +885,7 @@ function App() {
   }, []);
 
   const restart = useCallback(() => {
+    stopMusic();
     engineRef.current?.restart();
     engineRef.current?.setStyleActive(playModeRef.current.kind !== 'test' && isCleared(currentLevelRef.current.id));
     if (timerElRef.current) timerElRef.current.textContent = '0:00.00';
@@ -795,7 +900,7 @@ function App() {
         progress: Math.round((snap.player.x / Math.max(snap.worldWidth, 1)) * 100),
         complete: snap.complete,
         health: snap.health, maxHealth: snap.maxHealth, dashEnergy: snap.dashEnergy,
-        maxDashEnergy: snap.maxDashEnergy, controlsLocked: snap.controlsLocked, style: snap.style, styleActive: snap.styleActive, styleLog: snap.popups.map((p) => ({ id: p.id, text: p.text, amount: p.amount, age: p.age })),
+        maxDashEnergy: snap.maxDashEnergy, controlsLocked: snap.controlsLocked, style: snap.style, styleActive: snap.styleActive, interactHint: snap.interactHint, styleLog: snap.popups.map((p) => ({ id: p.id, text: p.text, amount: p.amount, age: p.age })),
       });
     }
   }, []);
@@ -822,6 +927,7 @@ function App() {
         slide: keys.has(map.slide) || touch.has('slide'),
         dash: keys.has(map.dash) || touch.has('dash'),
         groundSlam: keys.has(map.slam) || touch.has('slam'),
+        interact: keys.has(map.interact) || touch.has('interact'),
       };
       const canvas = canvasRef.current;
       if (canvas) {
@@ -837,10 +943,12 @@ function App() {
           else if (ev === 'enemy-killed') grantRef.current('clear-way');
         }
         for (const n of engine.drainNotices()) showNoticeRef.current(n);
+        for (const m of engine.drainMusic()) applyMusic(m);
       } else {
         engine.drainSounds();
         engine.drainEvents();
         engine.drainNotices();
+        engine.drainMusic();
       }
       const snap = engine.getSnapshot() as Snapshot;
       if (timerElRef.current) timerElRef.current.textContent = formatTime(snap.time);
@@ -852,7 +960,7 @@ function App() {
           progress: Math.max(0, Math.min(100, Math.round((snap.player.x / Math.max(snap.worldWidth, 1)) * 100))),
           complete: snap.complete,
           health: snap.health, maxHealth: snap.maxHealth, dashEnergy: snap.dashEnergy,
-          maxDashEnergy: snap.maxDashEnergy, controlsLocked: snap.controlsLocked, style: snap.style, styleActive: snap.styleActive, styleLog: snap.popups.map((p) => ({ id: p.id, text: p.text, amount: p.amount, age: p.age })),
+          maxDashEnergy: snap.maxDashEnergy, controlsLocked: snap.controlsLocked, style: snap.style, styleActive: snap.styleActive, interactHint: snap.interactHint, styleLog: snap.popups.map((p) => ({ id: p.id, text: p.text, amount: p.amount, age: p.age })),
         });
       }
       frame = requestAnimationFrame(tick);
@@ -970,6 +1078,7 @@ function App() {
       dash: { ...controlLayoutRef.current.dash, scale },
       slide: { ...controlLayoutRef.current.slide, scale },
       slam: { ...controlLayoutRef.current.slam, scale },
+      interact: { ...controlLayoutRef.current.interact, scale },
     };
     controlLayoutRef.current = next;
     setControlLayout(next);
@@ -1028,6 +1137,7 @@ function App() {
       dash: { ...DEFAULT_CONTROL_LAYOUT.dash },
       slide: { ...DEFAULT_CONTROL_LAYOUT.slide },
       slam: { ...DEFAULT_CONTROL_LAYOUT.slam },
+      interact: { ...DEFAULT_CONTROL_LAYOUT.interact },
     };
     setControlLayout(defaults);
     persistSettings(bindingsRef.current, sensitivityRef.current, defaults);
@@ -1068,6 +1178,7 @@ function App() {
     { label: 'Звуковые эффекты', value: effectsVolume, onChange: setEffectsVolume, storageKey: 'sr-effects-volume' },
   ];
   const startLevel = (level: LevelData, mode: PlayMode) => {
+    stopMusic();
     currentLevelRef.current = level;
     playModeRef.current = mode;
     setCurrentLevel(level);
@@ -1131,6 +1242,9 @@ function App() {
     }
     setResult({ ...r, time: snap.time, style: snap.style, styleActive: snap.styleActive, testOnly: false });
   }, [hud.complete]);
+
+  useEffect(() => { if (page !== 'game') stopMusic(); }, [page]);
+  useEffect(() => { refreshMusicVolume(); }, [masterVolume, musicVolume]);
 
   const loadOnline = async (sort = onlineSort) => {
     setOnlineBusy(true);
@@ -1464,6 +1578,7 @@ function App() {
 
   return (
     <main className="game-page">
+      {hud.interactHint && <div className="interact-hint"><span>{codeLabel(bindings.interact)}</span> {hud.interactHint}</div>}
       {notice && notice.kind === 'location' && (
         <div className="notice-location" key={notice.key} aria-live="polite">
           <div className="nl-title">{notice.title}</div>
@@ -1635,6 +1750,7 @@ function App() {
             <span className="move-guide"><span className="keycap">{codeLabel(bindings.dash)}</span><span>рывок</span></span>
             <span className="move-guide"><span className="keycap">{codeLabel(bindings.slide)}</span><span>слайд · 5 сек</span></span>
             <span className="move-guide"><span className="keycap">{codeLabel(bindings.slam)}</span><span>удар вниз</span></span>
+            <span className="move-guide"><span className="keycap">{codeLabel(bindings.interact)}</span><span>действие</span></span>
           </div>
           <div className="actions-legend">
             <span className="legend-item"><i className="legend-line" /> Скорость — твоё оружие</span>

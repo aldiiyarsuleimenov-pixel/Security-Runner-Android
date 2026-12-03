@@ -106,7 +106,7 @@ export function recordRun(levelId: string, time: number, style: number, styleAct
 
 /** Short hash of everything that affects how a level plays (not its name or images). */
 export function levelFingerprint(l: LevelData): string {
-  const text = JSON.stringify([l.worldWidth, l.start, l.checkpoint, l.exit, l.platforms, l.spikes, l.pickups, l.texts, l.triggers, l.counters]);
+  const text = JSON.stringify([l.worldWidth, l.start, l.checkpoint, l.exit, l.platforms, l.spikes, l.pickups, l.texts, l.triggers, l.counters, l.interactables]);
   let h = 5381;
   for (let i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
   return `${text.length}:${h}`;

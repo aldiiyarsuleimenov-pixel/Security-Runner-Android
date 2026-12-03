@@ -34,11 +34,13 @@ export function drawTiled(
 }
 
 /** Rotates the context around the centre of a rectangle (used while a rotate trigger animates). */
-export function spinAround(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, deg: number | undefined) {
+export function spinAround(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, deg: number | undefined, pivot?: { x: number; y: number }) {
   if (!deg) return;
-  ctx.translate(x + w / 2, y + h / 2);
+  const px = pivot ? pivot.x : x + w / 2;
+  const py = pivot ? pivot.y : y + h / 2;
+  ctx.translate(px, py);
   ctx.rotate((deg * Math.PI) / 180);
-  ctx.translate(-(x + w / 2), -(y + h / 2));
+  ctx.translate(-px, -py);
 }
 
 /** Stable small number from an id, so animations of different objects are out of phase. */

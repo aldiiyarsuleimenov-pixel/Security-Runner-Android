@@ -51,7 +51,23 @@ export interface LevelCounter {
   zh?: number;
 }
 
-export type TriggerAction = "move" | "rotate" | "hide" | "show" | "color";
+/** A button or lever the player operates with the interact key; it fires linked triggers. */
+export interface LevelInteractable {
+  id: string;
+  x: number;
+  y: number;
+  kind: "button" | "lever";
+  /** Trigger fired by a button press, or by switching a lever on. */
+  linked: string;
+  /** Levers only: trigger fired when the lever is switched back off. */
+  linkedOff?: string;
+  /** Buttons only: can be pressed a single time. */
+  once: boolean;
+}
+
+export const INTERACTABLE_SIZE = { button: { w: 28, h: 20 }, lever: { w: 24, h: 40 } } as const;
+
+export type TriggerAction = "move" | "rotate" | "hide" | "show" | "color" | "drop" | "tip" | "music";
 
 /** An invisible zone: when the player enters it, the action is applied to every object whose group equals `target`. */
 export interface LevelTrigger {
@@ -72,6 +88,10 @@ export interface LevelTrigger {
   color: string;
   /** Seconds the animation takes (move, rotate, fade in / out, colour change). 0 means instantly. No upper limit. */
   duration: number;
+  /** Music trigger: what to do, which track (file name in assets/music) and how loud (0-100). */
+  musicOp?: "play" | "stop" | "volume";
+  track?: string;
+  volume?: number;
   /** Seconds to wait after the player enters the zone before the action starts. */
   delay?: number;
   /** "smooth" eases in and out, "linear" moves at a constant speed. */
@@ -95,6 +115,7 @@ export interface LevelData {
   triggers?: LevelTrigger[];
   notices?: LevelNotice[];
   counters?: LevelCounter[];
+  interactables?: LevelInteractable[];
   /** Embedded images (data URLs), referenced by id from `bg` and from platform `skin`. */
   images?: Record<string, string>;
   /** Image id used as the level background. */
@@ -103,7 +124,7 @@ export interface LevelData {
 
 /** Fill in fields that older saved levels do not have. */
 export function normalizeLevel(l: LevelData): LevelData {
-  return { ...l, texts: l.texts ?? [], triggers: l.triggers ?? [], notices: l.notices ?? [], counters: l.counters ?? [], images: l.images ?? {} };
+  return { ...l, texts: l.texts ?? [], triggers: l.triggers ?? [], notices: l.notices ?? [], counters: l.counters ?? [], interactables: l.interactables ?? [], images: l.images ?? {} };
 }
 
 /** Drop embedded images nothing refers to, so saved levels stay small. */
@@ -200,6 +221,7 @@ export function blankLevel(): LevelData {
     triggers: [],
     notices: [],
     counters: [],
+    interactables: [],
     images: {},
   };
 }

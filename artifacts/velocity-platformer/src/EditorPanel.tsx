@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import type { LevelCounter, LevelData, LevelNotice, LevelTrigger, TriggerAction } from './game/levels';
+import type { LevelCounter, LevelData, LevelInteractable, LevelNotice, LevelTrigger, TriggerAction } from './game/levels';
+import { musicTrackNames } from './game/music';
 import { GRID } from './game/levels';
 
 const SWATCHES = ['#ff7a59', '#ffd166', '#7dff9b', '#65e4df', '#59b9ff', '#b48cff', '#ff6fb1', '#eff3dd', '#6a7e75', '#202a2c'];
@@ -9,6 +10,9 @@ const ACTIONS: Array<{ id: TriggerAction; label: string }> = [
   { id: 'hide', label: '◌ Спрятать' },
   { id: 'show', label: '● Показать' },
   { id: 'color', label: '◐ Цвет' },
+  { id: 'drop', label: '⬇ Уронить' },
+  { id: 'tip', label: '↷ Опрокинуть' },
+  { id: 'music', label: '♪ Музыка' },
 ];
 
 interface Props {
@@ -43,6 +47,9 @@ const DURATION_LABEL: Record<TriggerAction, string> = {
   hide: 'Плавное исчезновение, с (0 = сразу)',
   show: 'Плавное появление, с (0 = сразу)',
   color: 'Плавная смена цвета, с (0 = сразу)',
+  drop: 'Время, с',
+  tip: 'Время падения, с (0 = сразу)',
+  music: 'Плавность включения / выключения, с',
 };
 
 /** Properties of the current selection: group tag, colour, texture, text and trigger settings. */
@@ -55,6 +62,8 @@ export default function EditorPanel({ level, selIds, onApply, onPickImage, onClo
   const trigs = (level.triggers ?? []).filter((t) => ids.has(t.id));
   const notes = (level.notices ?? []).filter((n) => ids.has(n.id));
   const ctrs = (level.counters ?? []).filter((c) => ids.has(c.id));
+  const ints = (level.interactables ?? []).filter((i) => ids.has(i.id));
+  const doors = plats.filter((p) => p.kind === 'door');
   const groupable = plats.length + spikes.length + picks.length + texts.length;
   const firstGroup = [...plats, ...spikes, ...picks, ...texts].find((o) => o.group)?.group ?? '';
   const t0 = trigs[0];
@@ -71,6 +80,8 @@ export default function EditorPanel({ level, selIds, onApply, onPickImage, onClo
     });
   const forTriggers = (fn: (t: LevelTrigger) => void) =>
     onApply((l) => { for (const t of l.triggers ?? []) if (ids.has(t.id)) fn(t); });
+  const forInts = (fn: (i: LevelInteractable) => void) =>
+    onApply((l) => { for (const i of l.interactables ?? []) if (ids.has(i.id)) fn(i); });
   const forCtrs = (fn: (c: LevelCounter) => void) =>
     onApply((l) => { for (const c of l.counters ?? []) if (ids.has(c.id)) fn(c); });
   const forNotes = (fn: (n: LevelNotice) => void) =>
@@ -141,6 +152,48 @@ export default function EditorPanel({ level, selIds, onApply, onPickImage, onClo
           {stepper('Размер', String(texts[0].size),
             () => onApply((l) => { for (const t of l.texts ?? []) if (ids.has(t.id)) t.size = Math.max(10, t.size - 4); }),
             () => onApply((l) => { for (const t of l.texts ?? []) if (ids.has(t.id)) t.size = Math.min(64, t.size + 4); }))}
+        </>
+      )}
+
+      {doors.length > 0 && (
+        <>
+          <div className="ed-field">
+            <span>Дверь</span>
+            <button className={`ed-tool ${!doors[0].locked ? 'is-on' : ''}`} onClick={() => onApply((l) => { for (const p of l.platforms) if (ids.has(p.id) && p.kind === 'door') delete p.locked; })}>Открывается кнопкой действия</button>
+            <button className={`ed-tool ${doors[0].locked ? 'is-on' : ''}`} onClick={() => onApply((l) => { for (const p of l.platforms) if (ids.has(p.id) && p.kind === 'door') p.locked = true; })}>Заперта (только триггер)</button>
+          </div>
+          <div className="ed-hint">Чтобы дверью управлял рычаг или кнопка, задайте ей группу и сделайте триггер «Спрятать» / «Показать» на эту группу.</div>
+        </>
+      )}
+
+      {ints[0] && (
+        <>
+          <div className="ed-field"><span>{ints[0].kind === 'lever' ? 'Рычаг ВКЛ → триггер' : 'Кнопка → триггер'}</span></div>
+          <div className="ed-swatches">
+            {(level.triggers ?? []).length === 0 && <span className="ed-hint">Сначала поставьте триггер ⚡: кнопка и рычаг запускают его.</span>}
+            {(level.triggers ?? []).map((t, i) => (
+              <button key={t.id} className={`ed-tool ${ints[0].linked === t.id ? 'is-on' : ''}`} onClick={() => forInts((x) => { x.linked = t.id; })}>№{i + 1} {t.action} → {t.target || '?'}</button>
+            ))}
+          </div>
+          {ints[0].kind === 'lever' && (
+            <>
+              <div className="ed-field"><span>Рычаг ВЫКЛ → триггер</span></div>
+              <div className="ed-swatches">
+                <button className={`ed-tool ${!ints[0].linkedOff ? 'is-on' : ''}`} onClick={() => forInts((x) => { delete x.linkedOff; })}>Ничего</button>
+                {(level.triggers ?? []).map((t, i) => (
+                  <button key={t.id} className={`ed-tool ${ints[0].linkedOff === t.id ? 'is-on' : ''}`} onClick={() => forInts((x) => { x.linkedOff = t.id; })}>№{i + 1} {t.action} → {t.target || '?'}</button>
+                ))}
+              </div>
+            </>
+          )}
+          {ints[0].kind === 'button' && (
+            <div className="ed-field">
+              <span>Нажатий</span>
+              <button className={`ed-tool ${ints[0].once ? 'is-on' : ''}`} onClick={() => forInts((x) => { x.once = true; })}>1 раз</button>
+              <button className={`ed-tool ${!ints[0].once ? 'is-on' : ''}`} onClick={() => forInts((x) => { x.once = false; })}>много раз</button>
+            </div>
+          )}
+          <div className="ed-hint">Игрок подходит и нажимает кнопку «Действие» (E на клавиатуре).</div>
         </>
       )}
 
@@ -215,11 +268,35 @@ export default function EditorPanel({ level, selIds, onApply, onPickImage, onClo
               <button key={a.id} className={`ed-tool ${t0.action === a.id ? 'is-on' : ''}`} onClick={() => forTriggers((t) => { t.action = a.id; })}>{a.label}</button>
             ))}
           </div>
-          <div className="ed-field">
-            <span>Цель (группа)</span>
-            <input value={target} maxLength={16} placeholder="A" onChange={(e) => setTarget(e.target.value)} />
-            <button className="ed-tool" onClick={() => { const g = target.trim(); forTriggers((t) => { t.target = g; }); }}>✓</button>
-          </div>
+          {t0.action !== 'music' && (
+            <div className="ed-field">
+              <span>Цель (группа)</span>
+              <input value={target} maxLength={16} placeholder="A" onChange={(e) => setTarget(e.target.value)} />
+              <button className="ed-tool" onClick={() => { const g = target.trim(); forTriggers((t) => { t.target = g; }); }}>✓</button>
+            </div>
+          )}
+          {t0.action === 'music' && (
+            <>
+              <div className="ed-field">
+                <span>Музыка</span>
+                <button className={`ed-tool ${(t0.musicOp ?? 'play') === 'play' ? 'is-on' : ''}`} onClick={() => forTriggers((t) => { t.musicOp = 'play'; })}>▶ Включить</button>
+                <button className={`ed-tool ${t0.musicOp === 'stop' ? 'is-on' : ''}`} onClick={() => forTriggers((t) => { t.musicOp = 'stop'; })}>■ Выключить</button>
+                <button className={`ed-tool ${t0.musicOp === 'volume' ? 'is-on' : ''}`} onClick={() => forTriggers((t) => { t.musicOp = 'volume'; })}>🔊 Громкость</button>
+              </div>
+              {(t0.musicOp ?? 'play') === 'play' && (
+                <>
+                  <div className="ed-field"><span>Трек</span></div>
+                  <div className="ed-swatches">
+                    {musicTrackNames().length === 0 && <span className="ed-hint">Музыки пока нет. Положите mp3 / ogg в src/assets/music, и треки появятся здесь.</span>}
+                    {musicTrackNames().map((n) => (
+                      <button key={n} className={`ed-tool ${t0.track === n ? 'is-on' : ''}`} onClick={() => forTriggers((t) => { t.track = n; })}>{n}</button>
+                    ))}
+                  </div>
+                </>
+              )}
+              {t0.musicOp !== 'stop' && <NumField label="Громкость, 0–100" value={t0.volume ?? 80} min={0} step={5} onCommit={(n) => forTriggers((t) => { t.volume = Math.min(100, n); })} />}
+            </>
+          )}
           <div className="ed-field">
             <span>Срабатывает</span>
             <button className={`ed-tool ${t0.once ? 'is-on' : ''}`} onClick={() => forTriggers((t) => { t.once = true; })}>1 раз</button>
@@ -227,7 +304,7 @@ export default function EditorPanel({ level, selIds, onApply, onPickImage, onClo
           </div>
           <NumField label="Задержка, с" value={t0.delay ?? 0} min={0} onCommit={(n) => forTriggers((t) => { t.delay = n; })} />
           <NumField label={DURATION_LABEL[t0.action]} value={t0.duration} min={0} onCommit={(n) => forTriggers((t) => { t.duration = n; })} />
-          {t0.duration > 0 && (
+          {t0.action !== 'drop' && t0.action !== 'music' && t0.duration > 0 && (
             <div className="ed-field">
               <span>Скорость</span>
               <button className={`ed-tool ${(t0.ease ?? 'smooth') === 'smooth' ? 'is-on' : ''}`} onClick={() => forTriggers((t) => { t.ease = 'smooth'; })}>Плавно</button>
@@ -240,11 +317,11 @@ export default function EditorPanel({ level, selIds, onApply, onPickImage, onClo
               <NumField label="Сдвиг по Y, клеток (вниз +)" value={t0.dy / GRID} step={1} onCommit={(n) => forTriggers((t) => { t.dy = n * GRID; })} />
             </>
           )}
-          {t0.action === 'rotate' && (
+          {(t0.action === 'rotate' || t0.action === 'tip') && (
             <div className="ed-field">
-              <span>Поворот</span>
-              <button className={`ed-tool ${t0.angle === -90 ? 'is-on' : ''}`} onClick={() => forTriggers((t) => { t.angle = -90; })}>⟲ 90°</button>
-              <button className={`ed-tool ${t0.angle === 90 ? 'is-on' : ''}`} onClick={() => forTriggers((t) => { t.angle = 90; })}>⟳ 90°</button>
+              <span>{t0.action === 'tip' ? 'Падает' : 'Поворот'}</span>
+              <button className={`ed-tool ${t0.angle === -90 ? 'is-on' : ''}`} onClick={() => forTriggers((t) => { t.angle = -90; })}>{t0.action === 'tip' ? '← влево' : '⟲ 90°'}</button>
+              <button className={`ed-tool ${t0.angle === 90 ? 'is-on' : ''}`} onClick={() => forTriggers((t) => { t.angle = 90; })}>{t0.action === 'tip' ? 'вправо →' : '⟳ 90°'}</button>
             </div>
           )}
           {t0.action === 'color' && (

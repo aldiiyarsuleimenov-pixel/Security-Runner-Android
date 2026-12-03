@@ -1,4 +1,8 @@
-import type { LevelData, LevelNotice, LevelText, LevelTrigger } from "./levels";
+import { INTERACTABLE_SIZE, type LevelData, type LevelInteractable, type LevelNotice, type LevelText, type LevelTrigger } from "./levels";
+
+export interface MusicEvent { op: "play" | "stop" | "volume"; track: string; volume: number; fade: number }
+
+export interface InteractableState extends LevelInteractable { on: boolean; flash: number }
 
 export interface GameInput {
   move: number;
@@ -6,6 +10,8 @@ export interface GameInput {
   slide: boolean;
   dash: boolean;
   groundSlam: boolean;
+  /** Interact key: presses buttons and levers, opens and closes doors. */
+  interact?: boolean;
 }
 
 export interface MoveAnim { fx: number; fy: number; tx: number; ty: number; t: number; dur: number; lin?: boolean }
@@ -28,12 +34,19 @@ export interface Dynamic {
   tcd?: number;
   aim?: number;
   aimOn?: boolean;
+  /** Turrets: aim is frozen for the shot. Doors: only a trigger can open them (the interact key does nothing). */
   locked?: boolean;
   beam?: number;
   beepT?: number;
   pulse?: number;
   flash?: number;
   hitFlash?: number;
+  /** Falling props: current downward speed. */
+  falling?: { vy: number };
+  /** Crates start hanging from a chain until they are dropped. */
+  hung?: boolean;
+  /** Pivot of the rotate animation when a prop tips over (world coordinates). */
+  spinPivot?: { x: number; y: number };
   /** Opacity 0..1 while a trigger fades the object in or out. */
   alpha?: number;
   fade?: FadeAnim;
@@ -57,7 +70,7 @@ export interface GameRect extends Dynamic {
 }
 
 export interface GamePlatform extends GameRect {
-  kind: "ground" | "platform" | "block" | "half" | "sbb" | "fragile" | "crumble" | "turret";
+  kind: "ground" | "platform" | "block" | "half" | "sbb" | "fragile" | "crumble" | "turret" | "door" | "crate" | "pipe" | "crane";
 }
 
 export interface GamePickup extends Dynamic {
@@ -78,6 +91,7 @@ interface WorldCapture {
   pickups: GamePickup[];
   texts: GameText[];
   fired: string[];
+  inter?: Record<string, { on: boolean; used: boolean }>;
   kills?: number;
   counters?: string[];
   timers?: Record<string, number>;
@@ -124,6 +138,9 @@ export interface GameSnapshot {
   /** 1 right after a successful technique (Ground Jump / Slide Jump), fading to 0. */
   techFlash: number;
   techKind: "ground" | "slide" | "";
+  /** What the interact key would do right now ("НАЖАТЬ", "ОТКРЫТЬ"…), or null. */
+  interactHint: string | null;
+  interactables: InteractableState[];
   /** True right after a ground slam lands: the short window in which a jump becomes a Ground Jump. */
   slamBounce: boolean;
   /** Speedrun timer in seconds; starts on the first input and stops at the exit. */
@@ -198,6 +215,10 @@ export class GameEngine {
   private triggers: LevelTrigger[] = [];
   private noticeInside = new Set<string>();
   private kills = 0;
+  private prevInteract = false;
+  private inter = new Map<string, { on: boolean; used: boolean; flash: number }>();
+  private hint: string | null = null;
+  private musicEvents: MusicEvent[] = [];
   private counterFired = new Set<string>();
   /** Time counters with a zone: seconds since the player entered it (absent = not started). */
   private counterTimers = new Map<string, number>();
@@ -516,6 +537,8 @@ export class GameEngine {
       this.addEffect("checkpoint", checkpoint.x, checkpoint.y - 68, 0.8);
     }
 
+    this.updateInteraction(!!input.interact && !this.prevInteract);
+    this.prevInteract = !!input.interact;
     this.updateTriggers();
     this.updateCounters();
     this.updateNotices();
@@ -565,6 +588,11 @@ export class GameEngine {
       texts: this.texts,
       bg: this.level.bg,
       images: this.level.images ?? {},
+      interactHint: this.hint,
+      interactables: (this.level.interactables ?? []).map((i) => {
+        const s = this.inter.get(i.id);
+        return { ...i, on: s?.on ?? false, flash: s?.flash ?? 0 };
+      }),
       slamBounce: this.slamJumpTimer > 0 && !this.slamming,
       time: this.runTime,
       timerRunning: this.runStarted && !this.complete,
@@ -605,6 +633,7 @@ export class GameEngine {
     this.noticeShown = new Set();
     this.noticeQueue = [];
     this.kills = 0;
+    this.inter = new Map();
     this.counterFired = new Set();
     this.counterTimers = new Map();
     this.runTime = 0;
@@ -686,7 +715,7 @@ export class GameEngine {
 
   private solidList(): GamePlatform[] {
     return this.platforms.filter(
-      (p) => !p.hidden && (p.kind === "block" || p.kind === "half" || p.kind === "sbb" || p.kind === "turret"),
+      (p) => !p.hidden && (p.kind === "block" || p.kind === "half" || p.kind === "sbb" || p.kind === "turret" || p.kind === "door" || p.kind === "crate" || p.kind === "pipe"),
     );
   }
 
@@ -819,6 +848,75 @@ export class GameEngine {
     const out = this.events;
     this.events = [];
     return out;
+  }
+
+  /** Music commands from music triggers since the last call. */
+  drainMusic(): MusicEvent[] {
+    const out = this.musicEvents;
+    this.musicEvents = [];
+    return out;
+  }
+
+  /** Fires a trigger by id (used by buttons and levers; the trigger's own zone is not needed). */
+  private activateTrigger(id: string | undefined): void {
+    if (!id) return;
+    const trig = (this.level.triggers ?? []).find((t) => t.id === id);
+    if (!trig) return;
+    if ((trig.delay ?? 0) > 0.01) this.pending.push({ t: trig.delay ?? 0, trig });
+    else this.fireTrigger(trig);
+  }
+
+  private toggleDoor(d: GamePlatform): void {
+    const open = !!d.hidden || !!d.fade?.hideEnd;
+    if (open) {
+      d.hidden = false;
+      d.alpha = 0;
+      d.fade = { from: 0, to: 1, t: 0, dur: 0.35 };
+    } else {
+      d.fade = { from: d.alpha ?? 1, to: 0, t: 0, dur: 0.35, hideEnd: true };
+    }
+    this.sound("click");
+  }
+
+  /** Finds the nearest thing the interact key can operate, publishes its prompt, and uses it on a fresh key press. */
+  private updateInteraction(pressed: boolean): void {
+    for (const s of this.inter.values()) s.flash = Math.max(0, s.flash - this.lastDt);
+    const rx = this.x - 22, ry = this.y - 8, rw = this.width + 44, rh = this.height + 16;
+    const cx = this.x + this.width / 2, cy = this.y + this.height / 2;
+    const found: Array<{ dist: number; label: string; act: () => void }> = [];
+    const consider = (x: number, y: number, w: number, h: number, label: string, act: () => void) => {
+      if (overlaps(rx, ry, rw, rh, x, y, w, h)) found.push({ dist: Math.hypot(x + w / 2 - cx, y + h / 2 - cy), label, act });
+    };
+    for (const i of this.level.interactables ?? []) {
+      const size = INTERACTABLE_SIZE[i.kind];
+      const st = this.inter.get(i.id) ?? { on: false, used: false, flash: 0 };
+      if (i.kind === "button") {
+        if (i.once && st.used) continue;
+        consider(i.x, i.y, size.w, size.h, "НАЖАТЬ", () => {
+          st.used = true;
+          st.flash = 0.25;
+          this.inter.set(i.id, st);
+          this.sound("click");
+          this.activateTrigger(i.linked);
+        });
+      } else {
+        consider(i.x, i.y, size.w, size.h, st.on ? "ВЫКЛЮЧИТЬ" : "ВКЛЮЧИТЬ", () => {
+          st.on = !st.on;
+          st.flash = 0.2;
+          this.inter.set(i.id, st);
+          this.sound("click");
+          this.activateTrigger(st.on ? i.linked : i.linkedOff);
+        });
+      }
+    }
+    for (const d of this.platforms) {
+      if (d.kind !== "door" || d.locked) continue;
+      const open = !!d.hidden || !!d.fade?.hideEnd;
+      consider(d.x, d.y, d.width, d.height, open ? "ЗАКРЫТЬ" : "ОТКРЫТЬ", () => this.toggleDoor(d));
+    }
+    found.sort((a, b) => a.dist - b.dist);
+    this.hint = found[0]?.label ?? null;
+    if (pressed && found[0]) found[0].act();
   }
 
   /** Banners (location titles / hints) the player walked into since the last call. */
@@ -1058,11 +1156,12 @@ export class GameEngine {
 
   private buildWorld(): WorldCapture {
     return {
-      platforms: this.level.platforms.map((p) => ({ ...p, hp: p.kind === "turret" ? TURRET_HP : undefined })),
+      platforms: this.level.platforms.map((p) => ({ ...p, hp: p.kind === "turret" ? TURRET_HP : undefined, hung: p.kind === "crate" ? true : undefined })),
       spikes: this.level.spikes.map((s) => ({ ...s })),
       pickups: this.level.pickups.map((p) => ({ ...p, collected: false })),
       texts: (this.level.texts ?? []).map((t) => ({ ...t })),
       fired: [],
+      inter: {},
       kills: 0,
       counters: [],
       timers: {},
@@ -1077,6 +1176,7 @@ export class GameEngine {
         pickups: this.pickups,
         texts: this.texts,
         fired: [...this.fired],
+        inter: Object.fromEntries([...this.inter].map(([k, v]) => [k, { on: v.on, used: v.used }])),
         kills: this.kills,
         counters: [...this.counterFired],
         timers: Object.fromEntries(this.counterTimers),
@@ -1091,7 +1191,7 @@ export class GameEngine {
     this.platforms = base.platforms;
     for (const p of this.platforms) {
       // Timers of half-finished crumbling or aiming never carry over a respawn.
-      delete p.crumbleT; delete p.tcd; delete p.aimOn; delete p.locked; delete p.beam; delete p.beepT; delete p.pulse; delete p.flash;
+      delete p.crumbleT; delete p.tcd; delete p.aimOn; if (p.kind === "turret") delete p.locked; delete p.beam; delete p.beepT; delete p.pulse; delete p.flash;
     }
     this.spikes = base.spikes;
     this.texts = base.texts;
@@ -1099,6 +1199,7 @@ export class GameEngine {
     this.triggers = this.level.triggers ?? [];
     this.fired = new Set(base.fired);
     this.kills = base.kills ?? 0;
+    this.inter = new Map(Object.entries(base.inter ?? {}).map(([k, v]) => [k, { ...v, flash: 0 }]));
     this.counterFired = new Set(base.counters ?? []);
     this.counterTimers = new Map(Object.entries(base.timers ?? {}));
     this.inside = new Set();
@@ -1121,6 +1222,27 @@ export class GameEngine {
       const due = this.pending.filter((p) => (p.t -= dt) <= 0);
       this.pending = this.pending.filter((p) => p.t > 0);
       for (const p of due) this.fireTrigger(p.trig);
+    }
+    for (const p of this.platforms) {
+      if (!p.falling || p.hidden) continue;
+      p.falling.vy = Math.min(1500, p.falling.vy + 1700 * dt);
+      const ny = p.y + p.falling.vy * dt;
+      let support = Infinity;
+      for (const q of this.platforms) {
+        if (q === p || q.hidden || q.falling) continue;
+        if (p.x + p.width <= q.x || p.x >= q.x + q.width) continue;
+        if (q.y < p.y + p.height - 2) continue;
+        support = Math.min(support, q.y);
+      }
+      if (ny + p.height >= support) {
+        p.y = support - p.height;
+        delete p.falling;
+        this.sound("hit");
+        this.addEffect("slam", p.x + p.width / 2, p.y + p.height, 0.4);
+      } else {
+        p.y = ny;
+      }
+      if (p.y > 1600) { p.hidden = true; delete p.falling; }
     }
     const all: Array<GameRect | GamePickup | GameText> = [...this.platforms, ...this.spikes, ...this.pickups, ...this.texts];
     for (const o of all) {
@@ -1155,6 +1277,7 @@ export class GameEngine {
         if (o.spinAnim.t >= o.spinAnim.dur) {
           delete o.spinAnim;
           delete o.spin;
+          delete o.spinPivot;
         }
       }
     }
@@ -1200,6 +1323,10 @@ export class GameEngine {
   }
 
   private fireTrigger(t: LevelTrigger): void {
+    if (t.action === "music") {
+      this.musicEvents.push({ op: t.musicOp ?? "play", track: t.track ?? "", volume: Math.max(0, Math.min(100, t.volume ?? 80)), fade: Math.max(0, t.duration ?? 0) });
+      return;
+    }
     if (!t.target) return;
     const dur = Math.max(0, t.duration ?? 0);
     const instant = dur < 0.02;
@@ -1227,6 +1354,34 @@ export class GameEngine {
         if (o.hidden) continue;
         if (instant) { o.hidden = true; delete o.fade; delete o.alpha; continue; }
         o.fade = { from: o.alpha ?? 1, to: 0, t: 0, dur, lin, hideEnd: true };
+      }
+    } else if (t.action === "drop") {
+      // Hanging crates (or anything in the group) fall until they land on something.
+      for (const o of hit(this.platforms)) {
+        if (o.hidden || o.falling) continue;
+        o.falling = { vy: 0 };
+        o.hung = false;
+        this.sound("crack");
+      }
+    } else if (t.action === "tip") {
+      // A pipe (or other tall prop) tips over about its bottom corner and ends up lying down.
+      for (const o of hit(this.platforms)) {
+        if (o.hidden) continue;
+        const cw = t.angle > 0;
+        const w = o.width;
+        const h = o.height;
+        const pivot = cw ? { x: o.x + w, y: o.y + h } : { x: o.x, y: o.y + h };
+        o.x = cw ? o.x + w : o.x - h;
+        o.y = o.y + h - w;
+        o.width = h;
+        o.height = w;
+        delete o.mv;
+        if (!instant) {
+          o.spinAnim = { from: -t.angle, t: 0, dur, lin };
+          o.spin = -t.angle;
+          o.spinPivot = pivot;
+        }
+        this.sound("hit");
       }
     } else if (t.action === "color") {
       for (const o of everything) {

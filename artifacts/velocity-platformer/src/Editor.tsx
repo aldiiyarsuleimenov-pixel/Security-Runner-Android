@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type ChangeEvent, type PointerEvent as RPointerEvent } from 'react';
 import type { GamePlatform, GameRect } from './game/GameEngine';
-import { EXIT_HEIGHT, EXIT_WIDTH, FLOOR_Y, GRID, STORY_LEVELS, blankLevel, type LevelData, type LevelPickup, type LevelCounter, type LevelNotice, type LevelText, type LevelTrigger } from './game/levels';
+import { EXIT_HEIGHT, EXIT_WIDTH, FLOOR_Y, GRID, INTERACTABLE_SIZE, STORY_LEVELS, blankLevel, type LevelData, type LevelPickup, type LevelCounter, type LevelInteractable, type LevelNotice, type LevelText, type LevelTrigger } from './game/levels';
 import { drawText, drawTiled, getImg, textBox } from './game/draw';
 import EditorPanel from './EditorPanel';
 import { deleteDraft, findLevel, loadDrafts, publishLevel, saveDraft, wasTestCleared } from './game/levelStore';
 import { onlineEnabled } from './game/online';
 
-type Tool = 'hand' | 'select' | 'block' | 'half' | 'platform' | 'ground' | 'sbb' | 'fragile' | 'crumble' | 'turret' | 'spike' | 'pickup' | 'trigger' | 'counter' | 'notice' | 'text' | 'start' | 'checkpoint' | 'exit' | 'erase';
+type Tool = 'hand' | 'select' | 'block' | 'half' | 'platform' | 'ground' | 'sbb' | 'fragile' | 'crumble' | 'turret' | 'spike' | 'pickup' | 'trigger' | 'counter' | 'notice' | 'door' | 'crate' | 'pipe' | 'crane' | 'button' | 'lever' | 'text' | 'start' | 'checkpoint' | 'exit' | 'erase';
 type Rot = 0 | 1 | 2 | 3;
 
 const TOOLS: Array<{ id: Tool; label: string }> = [
@@ -20,6 +20,12 @@ const TOOLS: Array<{ id: Tool; label: string }> = [
   { id: 'fragile', label: '▒ Хрупкий пол' },
   { id: 'crumble', label: '░ Очень хрупкий' },
   { id: 'turret', label: '⌖ Турель' },
+  { id: 'door', label: '🚪 Дверь' },
+  { id: 'crate', label: '📦 Коробка' },
+  { id: 'pipe', label: '🛢 Труба' },
+  { id: 'crane', label: '🏗 Кран' },
+  { id: 'button', label: '🔘 Кнопка' },
+  { id: 'lever', label: '🕹 Рычаг' },
   { id: 'spike', label: '▲ Шип' },
   { id: 'pickup', label: '◆ Осколок' },
   { id: 'trigger', label: '⚡ Триггер' },
@@ -43,7 +49,7 @@ const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
 const uid = (p: string) => `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 const clampZoom = (z: number) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z));
 
-interface Item { id: string; type: 'plat' | 'spike' | 'pick' | 'trig' | 'note' | 'ctr' | 'text'; x: number; y: number; w: number; h: number; ref: GamePlatform | GameRect | LevelPickup | LevelTrigger | LevelNotice | LevelCounter | LevelText }
+interface Item { id: string; type: 'plat' | 'spike' | 'pick' | 'trig' | 'note' | 'ctr' | 'int' | 'text'; x: number; y: number; w: number; h: number; ref: GamePlatform | GameRect | LevelPickup | LevelTrigger | LevelNotice | LevelCounter | LevelInteractable | LevelText }
 
 function itemsOf(l: LevelData): Item[] {
   const out: Item[] = [];
@@ -51,6 +57,7 @@ function itemsOf(l: LevelData): Item[] {
   for (const s of l.spikes) out.push({ id: s.id, type: 'spike', x: s.x, y: s.y, w: s.width, h: s.height, ref: s });
   for (const k of l.pickups) out.push({ id: k.id, type: 'pick', x: k.x - 10, y: k.y - 10, w: 20, h: 20, ref: k });
   for (const t of l.triggers ?? []) out.push({ id: t.id, type: 'trig', x: t.x, y: t.y, w: t.width, h: t.height, ref: t });
+  for (const i of l.interactables ?? []) { const s = INTERACTABLE_SIZE[i.kind]; out.push({ id: i.id, type: 'int', x: i.x, y: i.y, w: s.w, h: s.h, ref: i }); }
   for (const c of l.counters ?? []) {
     const zone = c.kind === 'time' && c.zw !== undefined && c.zh !== undefined;
     out.push({ id: c.id, type: 'ctr', x: zone ? c.x - c.zw! / 2 : c.x - 18, y: zone ? c.y - c.zh! / 2 : c.y - 18, w: zone ? c.zw! : 36, h: zone ? c.zh! : 36, ref: c });
@@ -60,8 +67,8 @@ function itemsOf(l: LevelData): Item[] {
   return out;
 }
 /** Ground tiles and text cannot be rotated. */
-const isFixed = (i: Item) => i.type === 'text' || (i.type === 'plat' && (i.ref as GamePlatform).kind === 'ground');
-const ACTION_LABEL: Record<string, string> = { move: 'двигать', rotate: 'вращать', hide: 'спрятать', show: 'показать', color: 'цвет' };
+const isFixed = (i: Item) => i.type === 'text' || i.type === 'int' || (i.type === 'plat' && (i.ref as GamePlatform).kind === 'ground');
+const ACTION_LABEL: Record<string, string> = { move: 'двигать', rotate: 'вращать', hide: 'спрятать', show: 'показать', color: 'цвет', drop: 'уронить', tip: 'опрокинуть', music: 'музыка' };
 const inside = (i: Item, x: number, y: number, pad = 0) => x >= i.x - pad && x <= i.x + i.w + pad && y >= i.y - pad && y <= i.y + i.h + pad;
 
 function drawSpike(ctx: CanvasRenderingContext2D, sp: GameRect) {
@@ -265,7 +272,7 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
     mutate(() => {
       for (const it of its) {
         if (it.type === 'pick' || it.type === 'ctr') { const p = it.ref as LevelPickup; p.x = sum - p.x; continue; }
-        if (it.type === 'text') { const t = it.ref as LevelText; t.x = sum - (t.x + it.w); continue; }
+        if (it.type === 'text' || it.type === 'int') { const t = it.ref as LevelText; t.x = sum - (t.x + it.w); continue; }
         const r = it.ref as GameRect;
         r.x = sum - (r.x + r.width);
         if (it.type === 'spike' && r.dir === 1) r.dir = 3;
@@ -292,6 +299,7 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
         else if (it.type === 'trig') (l.triggers = l.triggers ?? []).push(copy);
         else if (it.type === 'note') (l.notices = l.notices ?? []).push(copy as unknown as LevelNotice);
         else if (it.type === 'ctr') (l.counters = l.counters ?? []).push(copy as unknown as LevelCounter);
+        else if (it.type === 'int') (l.interactables = l.interactables ?? []).push(copy as unknown as LevelInteractable);
         else if (it.type === 'text') (l.texts = l.texts ?? []).push(copy);
         else l.pickups.push(copy);
       }
@@ -308,6 +316,7 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
       l.triggers = (l.triggers ?? []).filter((t) => !ids.has(t.id));
       l.notices = (l.notices ?? []).filter((n) => !ids.has(n.id));
       l.counters = (l.counters ?? []).filter((c) => !ids.has(c.id));
+      l.interactables = (l.interactables ?? []).filter((i) => !ids.has(i.id));
       l.texts = (l.texts ?? []).filter((t) => !ids.has(t.id));
     });
     setSel([]);
@@ -378,6 +387,21 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
         changed = true;
         break;
       }
+      case 'door': addPlatform('door', GRID, GRID * 4); break;
+      case 'crate': addPlatform('crate', GRID * 2, GRID * 2); break;
+      case 'pipe': addPlatform('pipe', GRID, GRID * 4); break;
+      case 'crane': addPlatform('crane', GRID * 4, GRID); break;
+      case 'button':
+      case 'lever': {
+        const kind = t === 'button' ? 'button' : 'lever';
+        const s = INTERACTABLE_SIZE[kind];
+        const it: LevelInteractable = { id: uid('int'), x: Math.max(0, snapX(wx - s.w / 2)), y: snapY(wy + s.h / 2) - s.h, kind, linked: next.triggers?.[0]?.id ?? '', once: false };
+        (next.interactables = next.interactables ?? []).push(it);
+        setSel([it.id]);
+        setPanelOpen(true);
+        changed = true;
+        break;
+      }
       case 'counter': {
         const ctr: LevelCounter = { id: uid('ctr'), x: Math.max(0, snapX(wx)), y: snapY(wy), kind: 'kills', count: 1, linked: next.triggers?.[0]?.id ?? '' };
         (next.counters = next.counters ?? []).push(ctr);
@@ -404,7 +428,7 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
       case 'erase': {
         const its = itemsOf(next).filter((i) => inside(i, wx, wy, i.type === 'pick' ? 4 : 0));
         const target = its.find((i) => i.type === 'pick') ?? its.find((i) => i.type === 'text') ?? its.find((i) => i.type === 'spike')
-          ?? [...its].reverse().find((i) => i.type === 'plat') ?? its.find((i) => i.type === 'trig') ?? its.find((i) => i.type === 'note') ?? its.find((i) => i.type === 'ctr');
+          ?? [...its].reverse().find((i) => i.type === 'plat') ?? its.find((i) => i.type === 'trig') ?? its.find((i) => i.type === 'note') ?? its.find((i) => i.type === 'ctr') ?? its.find((i) => i.type === 'int');
         if (target) {
           next.platforms = next.platforms.filter((p) => p.id !== target.id);
           next.spikes = next.spikes.filter((s) => s.id !== target.id);
@@ -412,6 +436,7 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
           next.triggers = (next.triggers ?? []).filter((t) => t.id !== target.id);
           next.notices = (next.notices ?? []).filter((n) => n.id !== target.id);
           next.counters = (next.counters ?? []).filter((c) => c.id !== target.id);
+          next.interactables = (next.interactables ?? []).filter((i) => i.id !== target.id);
           next.texts = (next.texts ?? []).filter((t) => t.id !== target.id);
           changed = true;
         } else if (next.checkpoint && wx >= next.checkpoint.x && wx <= next.checkpoint.x + 32 && wy >= next.checkpoint.y - 48 && wy <= next.checkpoint.y) {
@@ -500,6 +525,7 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
       const rev = [...its].reverse();
       const hitItem = rev.find((i) => i.type === 'pick' && inside(i, w.x, w.y, 6))
         ?? rev.find((i) => i.type === 'ctr' && inside(i, w.x, w.y, 4))
+        ?? rev.find((i) => i.type === 'int' && inside(i, w.x, w.y, 4))
         ?? rev.find((i) => i.type === 'text' && inside(i, w.x, w.y))
         ?? rev.find((i) => i.type === 'spike' && inside(i, w.x, w.y))
         ?? rev.find((i) => i.type === 'plat' && !isFixed(i) && inside(i, w.x, w.y))
@@ -556,7 +582,7 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
       if (dx !== 0 || dy !== 0) g.changed = true;
       return;
     }
-    if (g.type === 'paint' && !['start', 'checkpoint', 'exit', 'trigger', 'notice', 'counter'].includes(toolRef.current)) {
+    if (g.type === 'paint' && !['start', 'checkpoint', 'exit', 'trigger', 'notice', 'counter', 'button', 'lever'].includes(toolRef.current)) {
       if (paintAt(w.x, w.y)) g.changed = true;
     }
   };
@@ -617,8 +643,8 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
       for (let gx = gx0; gx <= gx1; gx += GRID) { ctx.moveTo(gx, 0); ctx.lineTo(gx, VIEW_H); }
       for (let gy = FLOOR_Y - Math.ceil(FLOOR_Y / GRID) * GRID; gy <= VIEW_H; gy += GRID) { ctx.moveTo(0, gy); ctx.lineTo(lvl.worldWidth, gy); }
       ctx.stroke();
-      const fills: Record<GamePlatform['kind'], string> = { ground: '#2b3537', platform: '#41605f', block: '#5b6b6e', half: '#6a7e75', sbb: 'rgba(48,255,128,.35)', fragile: '#8a989b', crumble: '#8d7466', turret: '#243033' };
-      const labels: Partial<Record<GamePlatform['kind'], string>> = { sbb: 'СББ', fragile: 'ХРУП', crumble: 'ОЧ.ХРУП', turret: 'ТУР' };
+      const fills: Record<GamePlatform['kind'], string> = { ground: '#2b3537', platform: '#41605f', block: '#5b6b6e', half: '#6a7e75', sbb: 'rgba(48,255,128,.35)', fragile: '#8a989b', crumble: '#8d7466', turret: '#243033', door: '#7b878a', crate: '#7a5a34', pipe: '#8da0a5', crane: '#42535a' };
+      const labels: Partial<Record<GamePlatform['kind'], string>> = { sbb: 'СББ', fragile: 'ХРУП', crumble: 'ОЧ.ХРУП', turret: 'ТУР', door: 'ДВЕРЬ', crate: 'КОР', pipe: 'ТРУБА', crane: 'КРАН' };
       for (const p of lvl.platforms) {
         if (p.x + p.width < v.x || p.x > v.x + vw) continue;
         const skin = getImg(p.skin ? lvl.images?.[p.skin] : undefined);
@@ -681,6 +707,21 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
         const tw = ctx.measureText(`#${g}`).width;
         ctx.fillStyle = 'rgba(8,12,13,.8)'; ctx.fillRect(it.x, it.y - 13 / k, tw + 6 / k, 12 / k);
         ctx.fillStyle = '#ffd166'; ctx.fillText(`#${g}`, it.x + 3 / k, it.y - 3 / k);
+      }
+      for (const it of lvl.interactables ?? []) {
+        const chosen = sel0.has(it.id);
+        const s = INTERACTABLE_SIZE[it.kind];
+        for (const id of [it.linked, it.linkedOff]) {
+          const trg = (lvl.triggers ?? []).find((t) => t.id === id);
+          if (!trg) continue;
+          ctx.strokeStyle = chosen ? 'rgba(200,160,255,.95)' : 'rgba(200,160,255,.4)'; ctx.lineWidth = 1.5 / k; ctx.setLineDash([3 / k, 5 / k]);
+          ctx.beginPath(); ctx.moveTo(it.x + s.w / 2, it.y + s.h / 2); ctx.lineTo(trg.x + trg.width / 2, trg.y + trg.height / 2); ctx.stroke(); ctx.setLineDash([]);
+        }
+        ctx.fillStyle = 'rgba(200,160,255,.25)'; ctx.fillRect(it.x, it.y, s.w, s.h);
+        ctx.strokeStyle = '#c8a0ff'; ctx.lineWidth = (chosen ? 2.5 : 1.5) / k; ctx.strokeRect(it.x, it.y, s.w, s.h);
+        ctx.fillStyle = '#e6d2ff'; ctx.font = `bold ${10 / k}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(it.kind === 'lever' ? '🕹' : '🔘', it.x + s.w / 2, it.y + s.h / 2);
+        ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
       }
       for (const c of lvl.counters ?? []) {
         const chosen = sel0.has(c.id);
@@ -790,10 +831,17 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
     if (l.exit.x > l.worldWidth) return 'Выход находится за пределами уровня.';
     if (l.platforms.length === 0) return 'Добавьте хотя бы одну платформу или землю.';
     const groups = new Set([...l.platforms, ...l.spikes, ...l.pickups, ...(l.texts ?? [])].map((o) => o.group).filter(Boolean));
+    for (const i of l.interactables ?? []) {
+      if (!(l.triggers ?? []).some((t) => t.id === i.linked)) return 'Кнопка или рычаг не привязан к триггеру (выберите его в свойствах).';
+    }
     for (const c of l.counters ?? []) {
       if (!(l.triggers ?? []).some((t) => t.id === c.linked)) return 'Счётчик не привязан к триггеру (выберите его в свойствах).';
     }
     for (const t of l.triggers ?? []) {
+      if (t.action === 'music') {
+        if ((t.musicOp ?? 'play') === 'play' && !t.track) return 'У музыкального триггера не выбран трек.';
+        continue;
+      }
       if (!t.target) return 'У триггера не задана цель (группа).';
       if (!groups.has(t.target)) return `Триггер ссылается на группу «${t.target}», в которой нет объектов.`;
     }
