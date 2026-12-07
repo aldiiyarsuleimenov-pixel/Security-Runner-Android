@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { LevelCounter, LevelData, LevelInteractable, LevelNotice, LevelTrigger, TriggerAction } from './game/levels';
+import type { LevelCounter, LevelData, LevelEnemy, LevelInteractable, LevelNotice, LevelTrigger, TriggerAction } from './game/levels';
 import { musicTrackNames } from './game/music';
 import { GRID } from './game/levels';
 
@@ -64,6 +64,7 @@ export default function EditorPanel({ level, selIds, onApply, onPickImage, onClo
   const ctrs = (level.counters ?? []).filter((c) => ids.has(c.id));
   const ints = (level.interactables ?? []).filter((i) => ids.has(i.id));
   const doors = plats.filter((p) => p.kind === 'door');
+  const robots = (level.enemies ?? []).filter((e) => ids.has(e.id));
   const groupable = plats.length + spikes.length + picks.length + texts.length;
   const firstGroup = [...plats, ...spikes, ...picks, ...texts].find((o) => o.group)?.group ?? '';
   const t0 = trigs[0];
@@ -80,6 +81,8 @@ export default function EditorPanel({ level, selIds, onApply, onPickImage, onClo
     });
   const forTriggers = (fn: (t: LevelTrigger) => void) =>
     onApply((l) => { for (const t of l.triggers ?? []) if (ids.has(t.id)) fn(t); });
+  const forRobots = (fn: (e: LevelEnemy) => void) =>
+    onApply((l) => { for (const e of l.enemies ?? []) if (ids.has(e.id)) fn(e); });
   const forInts = (fn: (i: LevelInteractable) => void) =>
     onApply((l) => { for (const i of l.interactables ?? []) if (ids.has(i.id)) fn(i); });
   const forCtrs = (fn: (c: LevelCounter) => void) =>
@@ -152,6 +155,30 @@ export default function EditorPanel({ level, selIds, onApply, onPickImage, onClo
           {stepper('Размер', String(texts[0].size),
             () => onApply((l) => { for (const t of l.texts ?? []) if (ids.has(t.id)) t.size = Math.max(10, t.size - 4); }),
             () => onApply((l) => { for (const t of l.texts ?? []) if (ids.has(t.id)) t.size = Math.min(64, t.size + 4); }))}
+        </>
+      )}
+
+      {robots[0] && (
+        <>
+          <NumField
+            label={robots[0].kind === 'patrol' ? 'Дальность патруля, клеток (в каждую сторону)' : robots[0].kind === 'guard' ? 'Дальность обзора, клеток' : 'Полуширина комнаты, клеток'}
+            value={robots[0].range / GRID} min={1} step={1} onCommit={(n) => forRobots((e) => { e.range = Math.max(1, Math.round(n)) * GRID; })}
+          />
+          {robots[0].kind === 'drone' && (
+            <NumField label="Полувысота комнаты, клеток" value={(robots[0].roomH ?? 150) / GRID} min={1} step={1} onCommit={(n) => forRobots((e) => { e.roomH = Math.max(1, Math.round(n)) * GRID; })} />
+          )}
+          {robots[0].kind !== 'drone' && (
+            <div className="ed-field">
+              <span>Смотрит</span>
+              <button className={`ed-tool ${robots[0].facing < 0 ? 'is-on' : ''}`} onClick={() => forRobots((e) => { e.facing = -1; })}>← влево</button>
+              <button className={`ed-tool ${robots[0].facing > 0 ? 'is-on' : ''}`} onClick={() => forRobots((e) => { e.facing = 1; })}>вправо →</button>
+            </div>
+          )}
+          <div className="ed-hint">
+            {robots[0].kind === 'patrol' && 'Патрулирует участок. Заметив игрока, поднимает тревогу и стреляет из пистолета (25 урона, выстрел раз в 2 секунды).'}
+            {robots[0].kind === 'guard' && 'Стоит на месте, зона обзора невидима. Заметив игрока, поднимает тревогу, вызывает отряд бойцов и бьёт тазером (оглушение 3 секунды).'}
+            {robots[0].kind === 'drone' && 'Появляется, когда игрок входит в комнату, и бросает ЭМИ-гранаты (оглушение 2 секунды). Роботов уничтожают рывком, ударом по земле и (позже) мечом.'}
+          </div>
         </>
       )}
 

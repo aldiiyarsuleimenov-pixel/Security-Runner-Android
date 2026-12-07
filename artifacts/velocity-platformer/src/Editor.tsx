@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type ChangeEvent, type PointerEvent as RPointerEvent } from 'react';
 import type { GamePlatform, GameRect } from './game/GameEngine';
-import { EXIT_HEIGHT, EXIT_WIDTH, FLOOR_Y, GRID, INTERACTABLE_SIZE, STORY_LEVELS, blankLevel, type LevelData, type LevelPickup, type LevelCounter, type LevelInteractable, type LevelNotice, type LevelText, type LevelTrigger } from './game/levels';
+import { EXIT_HEIGHT, EXIT_WIDTH, FLOOR_Y, GRID, ENEMY_SIZE, INTERACTABLE_SIZE, STORY_LEVELS, blankLevel, type LevelData, type LevelPickup, type LevelCounter, type LevelEnemy, type LevelInteractable, type LevelNotice, type LevelText, type LevelTrigger } from './game/levels';
 import { drawText, drawTiled, getImg, textBox } from './game/draw';
 import EditorPanel from './EditorPanel';
 import { deleteDraft, findLevel, loadDrafts, publishLevel, saveDraft, wasTestCleared } from './game/levelStore';
 import { onlineEnabled } from './game/online';
 
-type Tool = 'hand' | 'select' | 'block' | 'half' | 'platform' | 'ground' | 'sbb' | 'fragile' | 'crumble' | 'turret' | 'spike' | 'pickup' | 'trigger' | 'counter' | 'notice' | 'door' | 'crate' | 'pipe' | 'crane' | 'button' | 'lever' | 'text' | 'start' | 'checkpoint' | 'exit' | 'erase';
+type Tool = 'hand' | 'select' | 'block' | 'half' | 'platform' | 'ground' | 'sbb' | 'fragile' | 'crumble' | 'turret' | 'spike' | 'pickup' | 'trigger' | 'counter' | 'notice' | 'door' | 'crate' | 'pipe' | 'crane' | 'button' | 'lever' | 'patrol' | 'guard' | 'drone' | 'text' | 'start' | 'checkpoint' | 'exit' | 'erase';
 type Rot = 0 | 1 | 2 | 3;
 
 const TOOLS: Array<{ id: Tool; label: string }> = [
@@ -26,6 +26,9 @@ const TOOLS: Array<{ id: Tool; label: string }> = [
   { id: 'crane', label: '🏗 Кран' },
   { id: 'button', label: '🔘 Кнопка' },
   { id: 'lever', label: '🕹 Рычаг' },
+  { id: 'patrol', label: '🤖 Патруль' },
+  { id: 'guard', label: '🛡 Охранник' },
+  { id: 'drone', label: '🛸 Дрон' },
   { id: 'spike', label: '▲ Шип' },
   { id: 'pickup', label: '◆ Осколок' },
   { id: 'trigger', label: '⚡ Триггер' },
@@ -49,7 +52,7 @@ const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
 const uid = (p: string) => `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 const clampZoom = (z: number) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z));
 
-interface Item { id: string; type: 'plat' | 'spike' | 'pick' | 'trig' | 'note' | 'ctr' | 'int' | 'text'; x: number; y: number; w: number; h: number; ref: GamePlatform | GameRect | LevelPickup | LevelTrigger | LevelNotice | LevelCounter | LevelInteractable | LevelText }
+interface Item { id: string; type: 'plat' | 'spike' | 'pick' | 'trig' | 'note' | 'ctr' | 'int' | 'enemy' | 'text'; x: number; y: number; w: number; h: number; ref: GamePlatform | GameRect | LevelPickup | LevelTrigger | LevelNotice | LevelCounter | LevelInteractable | LevelEnemy | LevelText }
 
 function itemsOf(l: LevelData): Item[] {
   const out: Item[] = [];
@@ -57,6 +60,10 @@ function itemsOf(l: LevelData): Item[] {
   for (const s of l.spikes) out.push({ id: s.id, type: 'spike', x: s.x, y: s.y, w: s.width, h: s.height, ref: s });
   for (const k of l.pickups) out.push({ id: k.id, type: 'pick', x: k.x - 10, y: k.y - 10, w: 20, h: 20, ref: k });
   for (const t of l.triggers ?? []) out.push({ id: t.id, type: 'trig', x: t.x, y: t.y, w: t.width, h: t.height, ref: t });
+  for (const e of l.enemies ?? []) {
+    if (e.kind === 'drone') out.push({ id: e.id, type: 'enemy', x: e.x - e.range, y: e.y - (e.roomH ?? 150), w: e.range * 2, h: (e.roomH ?? 150) * 2, ref: e });
+    else { const s = ENEMY_SIZE[e.kind]; out.push({ id: e.id, type: 'enemy', x: e.x, y: e.y, w: s.w, h: s.h, ref: e }); }
+  }
   for (const i of l.interactables ?? []) { const s = INTERACTABLE_SIZE[i.kind]; out.push({ id: i.id, type: 'int', x: i.x, y: i.y, w: s.w, h: s.h, ref: i }); }
   for (const c of l.counters ?? []) {
     const zone = c.kind === 'time' && c.zw !== undefined && c.zh !== undefined;
@@ -67,7 +74,7 @@ function itemsOf(l: LevelData): Item[] {
   return out;
 }
 /** Ground tiles and text cannot be rotated. */
-const isFixed = (i: Item) => i.type === 'text' || i.type === 'int' || (i.type === 'plat' && (i.ref as GamePlatform).kind === 'ground');
+const isFixed = (i: Item) => i.type === 'text' || i.type === 'int' || i.type === 'enemy' || (i.type === 'plat' && (i.ref as GamePlatform).kind === 'ground');
 const ACTION_LABEL: Record<string, string> = { move: 'двигать', rotate: 'вращать', hide: 'спрятать', show: 'показать', color: 'цвет', drop: 'уронить', tip: 'опрокинуть', music: 'музыка' };
 const inside = (i: Item, x: number, y: number, pad = 0) => x >= i.x - pad && x <= i.x + i.w + pad && y >= i.y - pad && y <= i.y + i.h + pad;
 
@@ -132,6 +139,8 @@ interface Props {
   onChange: (level: LevelData | null) => void;
   onTest: (level: LevelData) => void;
   onExit: () => void;
+  /** Robots are available after the prologue (or in developer mode). */
+  enemiesUnlocked: boolean;
   ask: (message: string) => Promise<boolean>;
   show: (message: string, text: string) => Promise<boolean>;
   input: (message: string, initial?: string) => Promise<string | null>;
@@ -141,7 +150,7 @@ interface Props {
   onUpload: (level: LevelData) => Promise<string>;
 }
 
-export default function Editor({ level, onChange, onTest, onExit, ask, show, input, isDev, onUpload }: Props) {
+export default function Editor({ level, onChange, onTest, onExit, ask, show, input, isDev, onUpload, enemiesUnlocked }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const levelRef = useRef<LevelData | null>(level);
   const synced = useRef<LevelData | null>(level);
@@ -151,6 +160,8 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
   const bump = () => setTick((n) => n + 1);
   const [tool, setTool] = useState<Tool>('block');
   const toolRef = useRef<Tool>('block');
+  const enemiesUnlockedRef = useRef(enemiesUnlocked);
+  enemiesUnlockedRef.current = enemiesUnlocked;
   toolRef.current = tool;
   const [placeRot, setPlaceRot] = useState<Rot>(0);
   const placeRotRef = useRef<Rot>(0);
@@ -272,6 +283,12 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
     mutate(() => {
       for (const it of its) {
         if (it.type === 'pick' || it.type === 'ctr') { const p = it.ref as LevelPickup; p.x = sum - p.x; continue; }
+        if (it.type === 'enemy') {
+          const en = it.ref as LevelEnemy;
+          en.x = en.kind === 'drone' ? sum - en.x : sum - (en.x + it.w);
+          en.facing = (en.facing * -1) as 1 | -1;
+          continue;
+        }
         if (it.type === 'text' || it.type === 'int') { const t = it.ref as LevelText; t.x = sum - (t.x + it.w); continue; }
         const r = it.ref as GameRect;
         r.x = sum - (r.x + r.width);
@@ -300,6 +317,7 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
         else if (it.type === 'note') (l.notices = l.notices ?? []).push(copy as unknown as LevelNotice);
         else if (it.type === 'ctr') (l.counters = l.counters ?? []).push(copy as unknown as LevelCounter);
         else if (it.type === 'int') (l.interactables = l.interactables ?? []).push(copy as unknown as LevelInteractable);
+        else if (it.type === 'enemy') (l.enemies = l.enemies ?? []).push(copy as unknown as LevelEnemy);
         else if (it.type === 'text') (l.texts = l.texts ?? []).push(copy);
         else l.pickups.push(copy);
       }
@@ -317,6 +335,7 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
       l.notices = (l.notices ?? []).filter((n) => !ids.has(n.id));
       l.counters = (l.counters ?? []).filter((c) => !ids.has(c.id));
       l.interactables = (l.interactables ?? []).filter((i) => !ids.has(i.id));
+      l.enemies = (l.enemies ?? []).filter((e) => !ids.has(e.id));
       l.texts = (l.texts ?? []).filter((t) => !ids.has(t.id));
     });
     setSel([]);
@@ -387,6 +406,21 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
         changed = true;
         break;
       }
+      case 'patrol':
+      case 'guard':
+      case 'drone': {
+        if (!enemiesUnlockedRef.current) break;
+        const kind = t === 'patrol' ? 'patrol' : t === 'guard' ? 'guard' : 'drone';
+        const s = ENEMY_SIZE[kind];
+        const en: LevelEnemy = kind === 'drone'
+          ? { id: uid('en'), kind, x: Math.max(0, snapX(wx)), y: snapY(wy), range: GRID * 8, roomH: GRID * 6, facing: 1 }
+          : { id: uid('en'), kind, x: Math.max(0, snapX(wx - s.w / 2)), y: snapY(wy + s.h / 2) - s.h, range: kind === 'patrol' ? GRID * 6 : GRID * 12, facing: -1 };
+        (next.enemies = next.enemies ?? []).push(en);
+        setSel([en.id]);
+        setPanelOpen(true);
+        changed = true;
+        break;
+      }
       case 'door': addPlatform('door', GRID, GRID * 4); break;
       case 'crate': addPlatform('crate', GRID * 2, GRID * 2); break;
       case 'pipe': addPlatform('pipe', GRID, GRID * 4); break;
@@ -428,7 +462,7 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
       case 'erase': {
         const its = itemsOf(next).filter((i) => inside(i, wx, wy, i.type === 'pick' ? 4 : 0));
         const target = its.find((i) => i.type === 'pick') ?? its.find((i) => i.type === 'text') ?? its.find((i) => i.type === 'spike')
-          ?? [...its].reverse().find((i) => i.type === 'plat') ?? its.find((i) => i.type === 'trig') ?? its.find((i) => i.type === 'note') ?? its.find((i) => i.type === 'ctr') ?? its.find((i) => i.type === 'int');
+          ?? [...its].reverse().find((i) => i.type === 'plat') ?? its.find((i) => i.type === 'trig') ?? its.find((i) => i.type === 'note') ?? its.find((i) => i.type === 'ctr') ?? its.find((i) => i.type === 'int') ?? its.find((i) => i.type === 'enemy');
         if (target) {
           next.platforms = next.platforms.filter((p) => p.id !== target.id);
           next.spikes = next.spikes.filter((s) => s.id !== target.id);
@@ -437,6 +471,7 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
           next.notices = (next.notices ?? []).filter((n) => n.id !== target.id);
           next.counters = (next.counters ?? []).filter((c) => c.id !== target.id);
           next.interactables = (next.interactables ?? []).filter((i) => i.id !== target.id);
+          next.enemies = (next.enemies ?? []).filter((e) => e.id !== target.id);
           next.texts = (next.texts ?? []).filter((t) => t.id !== target.id);
           changed = true;
         } else if (next.checkpoint && wx >= next.checkpoint.x && wx <= next.checkpoint.x + 32 && wy >= next.checkpoint.y - 48 && wy <= next.checkpoint.y) {
@@ -526,6 +561,7 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
       const hitItem = rev.find((i) => i.type === 'pick' && inside(i, w.x, w.y, 6))
         ?? rev.find((i) => i.type === 'ctr' && inside(i, w.x, w.y, 4))
         ?? rev.find((i) => i.type === 'int' && inside(i, w.x, w.y, 4))
+        ?? rev.find((i) => i.type === 'enemy' && inside(i, w.x, w.y, 4))
         ?? rev.find((i) => i.type === 'text' && inside(i, w.x, w.y))
         ?? rev.find((i) => i.type === 'spike' && inside(i, w.x, w.y))
         ?? rev.find((i) => i.type === 'plat' && !isFixed(i) && inside(i, w.x, w.y))
@@ -582,7 +618,7 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
       if (dx !== 0 || dy !== 0) g.changed = true;
       return;
     }
-    if (g.type === 'paint' && !['start', 'checkpoint', 'exit', 'trigger', 'notice', 'counter', 'button', 'lever'].includes(toolRef.current)) {
+    if (g.type === 'paint' && !['start', 'checkpoint', 'exit', 'trigger', 'notice', 'counter', 'button', 'lever', 'patrol', 'guard', 'drone'].includes(toolRef.current)) {
       if (paintAt(w.x, w.y)) g.changed = true;
     }
   };
@@ -707,6 +743,31 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
         const tw = ctx.measureText(`#${g}`).width;
         ctx.fillStyle = 'rgba(8,12,13,.8)'; ctx.fillRect(it.x, it.y - 13 / k, tw + 6 / k, 12 / k);
         ctx.fillStyle = '#ffd166'; ctx.fillText(`#${g}`, it.x + 3 / k, it.y - 3 / k);
+      }
+      for (const en of lvl.enemies ?? []) {
+        const chosen = sel0.has(en.id);
+        const col = en.kind === 'patrol' ? '#ff8a5c' : en.kind === 'guard' ? '#5cb0ff' : '#7dffa0';
+        ctx.lineWidth = (chosen ? 2.5 : 1.5) / k;
+        if (en.kind === 'drone') {
+          const rh = en.roomH ?? 150;
+          ctx.fillStyle = 'rgba(125,255,160,.08)'; ctx.fillRect(en.x - en.range, en.y - rh, en.range * 2, rh * 2);
+          ctx.strokeStyle = col; ctx.setLineDash([5 / k, 4 / k]); ctx.strokeRect(en.x - en.range, en.y - rh, en.range * 2, rh * 2); ctx.setLineDash([]);
+          ctx.fillStyle = col; ctx.fillRect(en.x - 15, en.y - 10, 30, 20);
+        } else {
+          const s = ENEMY_SIZE[en.kind];
+          const cxm = en.x + s.w / 2;
+          ctx.fillStyle = en.kind === 'patrol' ? 'rgba(255,138,92,.12)' : 'rgba(92,176,255,.1)';
+          if (en.kind === 'patrol') ctx.fillRect(cxm - en.range, en.y, en.range * 2, s.h);
+          else ctx.fillRect(en.facing > 0 ? cxm : cxm - en.range, en.y - 30, en.range, s.h + 60);
+          ctx.strokeStyle = col; ctx.setLineDash([5 / k, 4 / k]);
+          if (en.kind === 'patrol') ctx.strokeRect(cxm - en.range, en.y, en.range * 2, s.h); else ctx.strokeRect(en.facing > 0 ? cxm : cxm - en.range, en.y - 30, en.range, s.h + 60);
+          ctx.setLineDash([]);
+          ctx.fillStyle = col; ctx.fillRect(en.x, en.y, s.w, s.h);
+          ctx.fillStyle = '#10181a'; ctx.fillRect(en.facing > 0 ? en.x + s.w - 10 : en.x + 2, en.y + 8, 8, 5);
+        }
+        ctx.fillStyle = '#10181a'; ctx.font = `bold ${9 / k}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(en.kind === 'patrol' ? 'ПАТ' : en.kind === 'guard' ? 'ОХР' : 'ДРОН', en.kind === 'drone' ? en.x : en.x + ENEMY_SIZE[en.kind].w / 2, en.kind === 'drone' ? en.y : en.y + ENEMY_SIZE[en.kind].h / 2);
+        ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
       }
       for (const it of lvl.interactables ?? []) {
         const chosen = sel0.has(it.id);
@@ -966,7 +1027,7 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
         </div>
       )}
       <div className="ed-tools" role="toolbar" aria-label="Инструменты">
-        {TOOLS.map((t) => (
+        {TOOLS.filter((t) => enemiesUnlocked || !['patrol', 'guard', 'drone'].includes(t.id)).map((t) => (
           <button key={t.id} className={`ed-tool ${tool === t.id ? 'is-on' : ''}`} onClick={() => setTool(t.id)}>{t.label}</button>
         ))}
         <button className="ed-tool" onClick={() => setPlaceRot(((placeRot + 1) % 4) as Rot)} aria-label="Поворот нового предмета">⟳ Поворот {ARROWS[placeRot]}</button>

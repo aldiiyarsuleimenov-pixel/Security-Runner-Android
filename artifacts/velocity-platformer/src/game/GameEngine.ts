@@ -1,4 +1,22 @@
-import { INTERACTABLE_SIZE, type LevelData, type LevelInteractable, type LevelNotice, type LevelText, type LevelTrigger } from "./levels";
+import { ENEMY_HP, ENEMY_SIZE, INTERACTABLE_SIZE, type LevelData, type LevelEnemy, type LevelInteractable, type LevelNotice, type LevelText, type LevelTrigger } from "./levels";
+
+export interface EnemyState {
+  id: string;
+  kind: "patrol" | "guard" | "drone";
+  x: number; y: number; w: number; h: number;
+  homeX: number; homeY: number; range: number; roomH: number;
+  facing: 1 | -1;
+  hp: number; maxHp: number;
+  dead: boolean; spawned: boolean;
+  mode: "idle" | "patrol" | "alert";
+  alertT: number; cd: number; reaction: number; pause: number; flash: number;
+  side: number; sideT: number; bob: number;
+  /** Called in by a guard's alarm (not part of the level data). */
+  squad?: boolean;
+  called?: boolean;
+}
+export interface Projectile { id: number; kind: "bullet" | "taser" | "emp"; x: number; y: number; vx: number; vy: number; life: number }
+export interface Blast { x: number; y: number; age: number }
 
 export interface MusicEvent { op: "play" | "stop" | "volume"; track: string; volume: number; fade: number }
 
@@ -92,6 +110,7 @@ interface WorldCapture {
   texts: GameText[];
   fired: string[];
   inter?: Record<string, { on: boolean; used: boolean }>;
+  enemies?: EnemyState[];
   kills?: number;
   counters?: string[];
   timers?: Record<string, number>;
@@ -141,6 +160,11 @@ export interface GameSnapshot {
   /** What the interact key would do right now ("НАЖАТЬ", "ОТКРЫТЬ"…), or null. */
   interactHint: string | null;
   interactables: InteractableState[];
+  enemies: EnemyState[];
+  projectiles: Projectile[];
+  blasts: Blast[];
+  /** Seconds of stun left (taser / EMP): the player cannot act. */
+  stunned: number;
   /** True right after a ground slam lands: the short window in which a jump becomes a Ground Jump. */
   slamBounce: boolean;
   /** Speedrun timer in seconds; starts on the first input and stops at the exit. */
@@ -218,6 +242,11 @@ export class GameEngine {
   private prevInteract = false;
   private inter = new Map<string, { on: boolean; used: boolean; flash: number }>();
   private hint: string | null = null;
+  private enemies: EnemyState[] = [];
+  private projectiles: Projectile[] = [];
+  private blasts: Blast[] = [];
+  private stunTimer = 0;
+  private projId = 0;
   private musicEvents: MusicEvent[] = [];
   private counterFired = new Set<string>();
   /** Time counters with a zone: seconds since the player entered it (absent = not started). */
@@ -268,7 +297,8 @@ export class GameEngine {
   private previousSlide = false;
   private previousGroundSlam = false;
   private slideJumpTimer = 0;
-  private slamJumpTimer = 0;
+  /** After a ground slam lands the player stays "charged" while touching the ground: the next jump is a Ground Jump. */
+  private slamCharged = false;
   private checkpointX = 0;
   private cameraX = 0;
   private viewportWidth = VIEW_WIDTH;
@@ -315,6 +345,13 @@ export class GameEngine {
     const dt = clamp(dtSeconds, 0, 1 / 30);
     if (dt === 0) return;
     this.lastDt = dt;
+    if (this.stunTimer > 0) {
+      // Stunned (taser / EMP): no control for a few seconds.
+      this.stunTimer = Math.max(0, this.stunTimer - dt);
+      input = { move: 0, jump: false, dash: false, slide: false, groundSlam: false, interact: false };
+      this.dashing = false;
+      this.dashTimer = 0;
+    }
     if (!this.runStarted && (input.move !== 0 || input.jump || input.dash || input.slide || input.groundSlam)) this.runStarted = true;
     if (this.runStarted) this.runTime += dt;
     this.popups = this.popups.map((p) => ({ ...p, age: p.age + dt })).filter((p) => p.age < 6);
@@ -322,7 +359,8 @@ export class GameEngine {
     this.dashCooldown = Math.max(0, this.dashCooldown - dt);
     this.hitInvulnerability = Math.max(0, this.hitInvulnerability - dt);
     this.slideJumpTimer = Math.max(0, this.slideJumpTimer - dt);
-    this.slamJumpTimer = Math.max(0, this.slamJumpTimer - dt);
+    // The charge lasts exactly as long as the player keeps touching the ground (no timer).
+    if (this.slamCharged && !this.grounded && this.coyoteTimer <= 0 && !this.slamming) this.slamCharged = false;
     this.techTimer = Math.max(0, this.techTimer - dt);
     this.updateWorld(dt);
     this.updateTrail(dt);
@@ -372,8 +410,8 @@ export class GameEngine {
       }
 
       // Right after a slam the player bounces; pressing jump during that short window is a Ground Jump.
-      const slamWindow = this.slamJumpTimer > 0 && !this.slamming;
-      if (jumpPressed && (this.grounded || this.coyoteTimer > 0 || slamWindow)) {
+      const slamWindow = this.slamCharged && !this.slamming && (this.grounded || this.coyoteTimer > 0);
+      if (jumpPressed && (this.grounded || this.coyoteTimer > 0)) {
         const jumpingOutOfSlide = this.sliding;
         const boostedAfterSlam = slamWindow;
         if (this.sliding) this.setSliding(false);
@@ -388,7 +426,7 @@ export class GameEngine {
           if (!boostedAfterSlam) this.startTech("slide");
         }
         if (boostedAfterSlam) {
-          this.slamJumpTimer = 0;
+          this.slamCharged = false;
           this.startTech("ground");
         }
         this.slamming = false;
@@ -452,12 +490,12 @@ export class GameEngine {
     if (landed) this.onLanded();
     this.resolveSolidsY(previousY);
     if (landed && this.slamming) {
+      this.hitEnemiesBelow();
       this.slamming = false;
       this.controlsLocked = false;
-      this.vy = -475;
-      this.grounded = false;
-      // A short input window allows a stronger follow-up jump after the slam bounce.
-      this.slamJumpTimer = 0.3;
+      this.vy = 0;
+      // Touching the ground after a slam charges the next jump (a Ground Jump), with no time limit.
+      this.slamCharged = true;
       this.addEffect("slam", this.x + this.width / 2, this.y + this.height, 0.58);
     }
 
@@ -499,6 +537,7 @@ export class GameEngine {
     }
 
     if (this.updateTurrets(dt)) return;
+    if (this.updateEnemies(dt)) return;
     this.trackTech();
     // Travelling far earns style: +5 for every new 6-cell stretch of the level reached in this run.
     const bin = Math.floor((this.x + this.width / 2) / (GRID_CELL * 6));
@@ -588,12 +627,16 @@ export class GameEngine {
       texts: this.texts,
       bg: this.level.bg,
       images: this.level.images ?? {},
+      enemies: this.enemies.filter((e) => !e.dead && e.spawned),
+      projectiles: this.projectiles,
+      blasts: this.blasts,
+      stunned: this.stunTimer,
       interactHint: this.hint,
       interactables: (this.level.interactables ?? []).map((i) => {
         const s = this.inter.get(i.id);
         return { ...i, on: s?.on ?? false, flash: s?.flash ?? 0 };
       }),
-      slamBounce: this.slamJumpTimer > 0 && !this.slamming,
+      slamBounce: this.slamCharged && this.grounded && !this.slamming,
       time: this.runTime,
       timerRunning: this.runStarted && !this.complete,
       style: this.style,
@@ -674,7 +717,7 @@ export class GameEngine {
     this.previousSlide = false;
     this.previousGroundSlam = false;
     this.slideJumpTimer = 0;
-    this.slamJumpTimer = 0;
+    this.slamCharged = false;
     this.checkpointX = 0;
     this.cameraX = this.cameraTargetX();
     this.score = 0;
@@ -807,7 +850,7 @@ export class GameEngine {
     this.previousSlide = false;
     this.previousGroundSlam = false;
     this.slideJumpTimer = 0;
-    this.slamJumpTimer = 0;
+    this.slamCharged = false;
     this.restoreWorld(this.checkpointWorld);
     this.pendingTech = null;
     this.techTimer = 0;
@@ -848,6 +891,209 @@ export class GameEngine {
     const out = this.events;
     this.events = [];
     return out;
+  }
+
+  // ---------- robots: patrol, guard, drone ----------
+
+  private makeEnemy(le: LevelEnemy): EnemyState {
+    const s = ENEMY_SIZE[le.kind];
+    const hp = ENEMY_HP[le.kind];
+    return {
+      id: le.id, kind: le.kind,
+      x: le.kind === "drone" ? le.x - s.w / 2 : le.x, y: le.kind === "drone" ? le.y - s.h / 2 : le.y, w: s.w, h: s.h,
+      homeX: le.kind === "drone" ? le.x : le.x + s.w / 2, homeY: le.y, range: le.range, roomH: le.roomH ?? 150,
+      facing: le.facing, hp, maxHp: hp, dead: false, spawned: le.kind !== "drone",
+      mode: le.kind === "patrol" ? "patrol" : "idle",
+      alertT: 0, cd: 0, reaction: 0, pause: 0, flash: 0, side: 1, sideT: 2, bob: 0,
+    };
+  }
+
+  /** Damage from the player's moves. Weapons will use the same entry point later. */
+  private damageEnemy(e: EnemyState, amount: number, by: "dash" | "slam" | "sword"): void {
+    if (e.dead) return;
+    e.hp -= amount;
+    e.flash = 0.18;
+    this.sound("hit");
+    if (e.mode !== "alert") this.raiseAlarm(e);
+    if (e.hp > 0) return;
+    e.dead = true;
+    this.kills += 1;
+    this.events.push("enemy-killed");
+    this.sound("break");
+    this.addEffect("break", e.x + e.w / 2, e.y + e.h / 2, 0.55);
+    if (by === "slam") this.addStyle(200, "РОБОТ СЛЭМОМ");
+    else if (by === "dash") this.addStyle(100, "РОБОТ РЫВКОМ");
+    else this.addStyle(150, "РОБОТ МЕЧОМ");
+  }
+
+  private hitEnemiesBelow(): void {
+    for (const e of this.enemies) {
+      if (e.dead || !e.spawned) continue;
+      if (overlaps(this.x - 6, this.y, this.width + 12, this.height + 10, e.x, e.y, e.w, e.h)) this.damageEnemy(e, 3, "slam");
+    }
+  }
+
+  private seesPlayer(e: EnemyState, maxDist: number, forwardOnly: boolean): boolean {
+    const ex = e.x + e.w / 2, ey = e.y + e.h * 0.33;
+    const px = this.x + this.width / 2, py = this.y + this.height / 2;
+    const dx = px - ex, dy = py - ey, dist = Math.hypot(dx, dy);
+    if (dist > maxDist) return false;
+    if (forwardOnly && dx * e.facing < -14) return false;
+    if (Math.abs(dy) > 150 + Math.abs(dx) * 0.35) return false;
+    return this.rayDistance(ex, ey, dx, dy, dist, null) >= dist - 1;
+  }
+
+  private raiseAlarm(e: EnemyState): void {
+    if (e.mode !== "alert") this.sound("lock");
+    e.mode = "alert";
+    e.alertT = 6;
+    e.reaction = 0.45;
+    // The alarm wakes nearby robots too.
+    const ex = e.x + e.w / 2, ey = e.y + e.h / 2;
+    for (const o of this.enemies) {
+      if (o === e || o.dead || !o.spawned || o.kind === "drone") continue;
+      if (Math.hypot(o.x + o.w / 2 - ex, o.y + o.h / 2 - ey) < 600 && o.mode !== "alert") { o.mode = "alert"; o.alertT = 6; o.reaction = 0.55; }
+    }
+  }
+
+  private callSquad(guard: EnemyState): void {
+    // A random mix of robots; later chapters will use squads on purpose.
+    const count = 2 + (Math.random() < 0.5 ? 1 : 0);
+    for (let i = 0; i < count; i++) {
+      const kind: "patrol" | "drone" = Math.random() < 0.5 ? "patrol" : "drone";
+      const side = i % 2 === 0 ? 1 : -1;
+      const base: LevelEnemy = {
+        id: `squad-${++this.projId}`, kind, range: 120, facing: (side * -1) as 1 | -1,
+        x: guard.x + guard.w / 2 + side * (110 + 60 * i), y: kind === "patrol" ? guard.y + guard.h - ENEMY_SIZE.patrol.h : guard.y - 90, roomH: 200,
+      };
+      const e = this.makeEnemy(base);
+      e.squad = true; e.spawned = true; e.mode = "alert"; e.alertT = 6; e.reaction = 0.6; e.cd = 1.2;
+      if (kind === "drone") { e.x = base.x - e.w / 2; e.y = base.y; e.range = 600; e.homeX = guard.x; e.homeY = guard.y; e.roomH = 250; }
+      this.enemies.push(e);
+      this.addEffect("tech", e.x + e.w / 2, e.y + e.h / 2, 0.5);
+    }
+    this.sound("lock");
+  }
+
+  private shoot(e: EnemyState, kind: "bullet" | "taser", speed: number): void {
+    const gx = e.x + e.w / 2 + e.facing * (e.w / 2), gy = e.y + e.h * 0.36;
+    const px = this.x + this.width / 2, py = this.y + this.height / 2;
+    const d = Math.hypot(px - gx, py - gy) || 1;
+    this.projectiles.push({ id: ++this.projId, kind, x: gx, y: gy, vx: ((px - gx) / d) * speed, vy: ((py - gy) / d) * speed, life: 1.8 });
+    this.sound("shot");
+  }
+
+  private throwGrenade(e: EnemyState): void {
+    const gx = e.x + e.w / 2, gy = e.y + e.h / 2;
+    const px = this.x + this.width / 2, py = this.y + this.height / 2;
+    const T = 0.85, G = 800;
+    this.projectiles.push({ id: ++this.projId, kind: "emp", x: gx, y: gy, vx: (px - gx) / T, vy: (py - gy) / T - 0.5 * G * T, life: 1.6 });
+    this.sound("beep");
+  }
+
+  private hurtPlayer(amount: number): boolean {
+    if (this.hitInvulnerability > 0) return false;
+    if (this.styleActive && this.style > 0) this.addStyle(-Math.round(this.style * 0.2), "УРОН");
+    this.health = Math.max(0, this.health - amount);
+    this.hitInvulnerability = 0.4;
+    this.sound("hit");
+    this.addEffect("damage", this.x + this.width / 2, this.y + this.height / 2, 0.42);
+    if (this.health === 0) { this.respawn(); return true; }
+    return false;
+  }
+
+  private explode(x: number, y: number): void {
+    this.blasts.push({ x, y, age: 0 });
+    this.sound("shot");
+    const px = this.x + this.width / 2, py = this.y + this.height / 2;
+    if (Math.hypot(px - x, py - y) < 78) { this.stunTimer = Math.max(this.stunTimer, 2); this.sound("lock"); }
+  }
+
+  /** Runs every robot and every projectile. Returns true when the player died. */
+  private updateEnemies(dt: number): boolean {
+    if (!this.enemies.length && !this.projectiles.length && !this.blasts.length) return false;
+    const px = this.x + this.width / 2, py = this.y + this.height / 2;
+    // The player's dash hurts robots it passes through.
+    if (this.dashing) {
+      for (const e of this.enemies) {
+        if (e.dead || !e.spawned || this.dashHits.has(e.id)) continue;
+        if (overlaps(this.x, this.y, this.width, this.height, e.x, e.y, e.w, e.h)) { this.dashHits.add(e.id); this.damageEnemy(e, 2, "dash"); }
+      }
+    }
+    for (const e of [...this.enemies]) {
+      if (e.dead) continue;
+      e.flash = Math.max(0, e.flash - dt);
+      e.cd -= dt;
+      if (e.kind === "drone") {
+        if (!e.spawned) {
+          const inRoom = Math.abs(px - e.homeX) < e.range && Math.abs(py - e.homeY) < e.roomH;
+          if (!inRoom) continue;
+          e.spawned = true; e.mode = "alert"; e.cd = 0.9; e.x = e.homeX - e.w / 2; e.y = e.homeY - e.h / 2;
+          this.addEffect("tech", e.homeX, e.homeY, 0.5);
+          this.sound("lock");
+        }
+        e.bob += dt; e.sideT -= dt;
+        if (e.sideT <= 0) { e.side = -e.side; e.sideT = 2.4; }
+        const tx = Math.max(e.homeX - e.range, Math.min(e.homeX + e.range, px + e.side * 190)) - e.w / 2;
+        const ty = Math.max(e.homeY - e.roomH, Math.min(e.homeY + e.roomH, py - 100 + Math.sin(e.bob * 3) * 10)) - e.h / 2;
+        e.x += (tx - e.x) * Math.min(1, 3.2 * dt);
+        e.y += (ty - e.y) * Math.min(1, 3.2 * dt);
+        e.facing = px >= e.x + e.w / 2 ? 1 : -1;
+        if (e.cd <= 0 && Math.hypot(px - e.x, py - e.y) < 560) { this.throwGrenade(e); e.cd = 2.2; }
+        continue;
+      }
+      const sees = this.seesPlayer(e, e.kind === "guard" ? e.range : 380, e.mode !== "alert");
+      if (e.mode === "alert") {
+        e.facing = px >= e.x + e.w / 2 ? 1 : -1;
+        if (this.seesPlayer(e, e.kind === "guard" ? e.range * 1.5 : 540, false)) {
+          e.alertT = 6;
+          e.reaction -= dt;
+          if (e.reaction <= 0 && e.cd <= 0) {
+            if (e.kind === "guard") { this.shoot(e, "taser", 700); e.cd = 2.5; }
+            else { this.shoot(e, "bullet", 480); e.cd = 2; }
+          }
+        } else {
+          e.alertT -= dt;
+          if (e.alertT <= 0) e.mode = e.kind === "patrol" ? "patrol" : "idle";
+        }
+      } else if (sees) {
+        this.raiseAlarm(e);
+        if (e.kind === "guard" && !e.called) { e.called = true; this.callSquad(e); }
+      } else if (e.kind === "patrol") {
+        if (e.pause > 0) e.pause -= dt;
+        else {
+          e.x += e.facing * 60 * dt;
+          const cx = e.x + e.w / 2;
+          const wall = this.solidList().some((s) => overlaps(e.x + e.facing * 4, e.y, e.w, e.h - 6, s.x, s.y, s.width, s.height));
+          if (wall || cx > e.homeX + e.range || cx < e.homeX - e.range) {
+            e.facing = (e.facing * -1) as 1 | -1;
+            e.x += e.facing * 4;
+            e.pause = 0.6;
+          }
+        }
+      }
+    }
+    // projectiles
+    const keep: Projectile[] = [];
+    for (const p of this.projectiles) {
+      p.life -= dt;
+      if (p.kind === "emp") p.vy += 800 * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      const hitsWall = this.platforms.some((q) => !q.hidden && p.x > q.x && p.x < q.x + q.width && p.y > q.y && p.y < q.y + q.height);
+      const hitsPlayer = overlaps(this.x - 2, this.y - 2, this.width + 4, this.height + 4, p.x - 2, p.y - 2, 4, 4);
+      if (p.kind === "emp") {
+        if (hitsWall || hitsPlayer || p.life <= 0) { this.explode(p.x, p.y); continue; }
+      } else if (hitsPlayer) {
+        if (p.kind === "bullet") { if (this.hurtPlayer(25)) return true; }
+        else { this.stunTimer = 3; this.sound("lock"); this.addEffect("damage", px, py, 0.42); }
+        continue;
+      } else if (hitsWall || p.life <= 0) continue;
+      keep.push(p);
+    }
+    this.projectiles = keep;
+    this.blasts = this.blasts.map((b) => ({ ...b, age: b.age + dt })).filter((b) => b.age < 0.4);
+    return false;
   }
 
   /** Music commands from music triggers since the last call. */
@@ -1073,7 +1319,7 @@ export class GameEngine {
   }
 
   /** How far a laser from (ox, oy) travels before something solid stops it. */
-  private rayDistance(ox: number, oy: number, dx: number, dy: number, maxLen: number, exclude: GamePlatform): number {
+  private rayDistance(ox: number, oy: number, dx: number, dy: number, maxLen: number, exclude: GamePlatform | null): number {
     const len = Math.hypot(dx, dy) || 1;
     const ux = dx / len;
     const uy = dy / len;
@@ -1162,6 +1408,7 @@ export class GameEngine {
       texts: (this.level.texts ?? []).map((t) => ({ ...t })),
       fired: [],
       inter: {},
+      enemies: (this.level.enemies ?? []).map((e) => this.makeEnemy(e)),
       kills: 0,
       counters: [],
       timers: {},
@@ -1177,6 +1424,7 @@ export class GameEngine {
         texts: this.texts,
         fired: [...this.fired],
         inter: Object.fromEntries([...this.inter].map(([k, v]) => [k, { on: v.on, used: v.used }])),
+        enemies: this.enemies.filter((e) => !e.squad),
         kills: this.kills,
         counters: [...this.counterFired],
         timers: Object.fromEntries(this.counterTimers),
@@ -1198,6 +1446,10 @@ export class GameEngine {
     this.pickups = base.pickups.map((p) => ({ ...p, collected: collected.get(p.id) ?? false }));
     this.triggers = this.level.triggers ?? [];
     this.fired = new Set(base.fired);
+    this.enemies = (base.enemies ?? []).filter((e) => !e.squad).map((e) => ({ ...e, mode: e.kind === "patrol" ? "patrol" : "idle", alertT: 0, cd: 0, reaction: 0, called: false, flash: 0 }));
+    this.projectiles = [];
+    this.blasts = [];
+    this.stunTimer = 0;
     this.kills = base.kills ?? 0;
     this.inter = new Map(Object.entries(base.inter ?? {}).map(([k, v]) => [k, { ...v, flash: 0 }]));
     this.counterFired = new Set(base.counters ?? []);

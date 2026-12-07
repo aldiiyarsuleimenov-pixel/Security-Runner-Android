@@ -41,7 +41,7 @@ export function pickPlayerFrame(p: {
   }
   if (p.dashing) return clock % 0.12 < 0.06 ? "dash_1" : "dash_2";
   // Crouched on the shockwave: this is the moment a Ground Jump can be started.
-  if (slamBounce) return "slam_1";
+  if (slamBounce && Math.abs(p.vx) < 25) return "slam_1";
   if (p.sliding) return clock % 0.5 < 0.14 ? "slide_1" : "slide_2";
   if (!p.grounded) {
     if (p.vy < -260) return "jump_1";
@@ -91,6 +91,12 @@ for (const [path, url] of Object.entries(propUrls)) {
 export const PLATFORM_SPRITE = { w: 480, h: 108, body: 80, cap: 59 };
 export function platformSprite(): HTMLImageElement | null {
   const img = propImages.get("platform");
+  return img && img.complete && img.naturalWidth > 0 ? img : null;
+}
+
+/** Frame i (0-4) of the animated laser wall (СББ), or null while loading. */
+export function sbbFrame(i: number): HTMLImageElement | null {
+  const img = propImages.get(`sbb_${i}`);
   return img && img.complete && img.naturalWidth > 0 ? img : null;
 }
 

@@ -65,6 +65,23 @@ export interface LevelInteractable {
   once: boolean;
 }
 
+/** Robots: a patrol walks a stretch and shoots, a guard watches a spot and tases, a drone appears when the player enters its room. */
+export interface LevelEnemy {
+  id: string;
+  kind: "patrol" | "guard" | "drone";
+  /** Top-left corner of the robot (a drone: the centre of its spawn point). */
+  x: number;
+  y: number;
+  /** Patrol: how far (px) it walks each way. Guard: view distance. Drone: half-width of the room. */
+  range: number;
+  facing: 1 | -1;
+  /** Drone only: half-height of the room. */
+  roomH?: number;
+}
+
+export const ENEMY_SIZE = { patrol: { w: 30, h: 48 }, guard: { w: 34, h: 54 }, drone: { w: 30, h: 20 } } as const;
+export const ENEMY_HP = { patrol: 6, guard: 8, drone: 3 } as const;
+
 export const INTERACTABLE_SIZE = { button: { w: 28, h: 20 }, lever: { w: 24, h: 40 } } as const;
 
 export type TriggerAction = "move" | "rotate" | "hide" | "show" | "color" | "drop" | "tip" | "music";
@@ -116,6 +133,7 @@ export interface LevelData {
   notices?: LevelNotice[];
   counters?: LevelCounter[];
   interactables?: LevelInteractable[];
+  enemies?: LevelEnemy[];
   /** Embedded images (data URLs), referenced by id from `bg` and from platform `skin`. */
   images?: Record<string, string>;
   /** Image id used as the level background. */
@@ -124,7 +142,7 @@ export interface LevelData {
 
 /** Fill in fields that older saved levels do not have. */
 export function normalizeLevel(l: LevelData): LevelData {
-  return { ...l, texts: l.texts ?? [], triggers: l.triggers ?? [], notices: l.notices ?? [], counters: l.counters ?? [], interactables: l.interactables ?? [], images: l.images ?? {} };
+  return { ...l, texts: l.texts ?? [], triggers: l.triggers ?? [], notices: l.notices ?? [], counters: l.counters ?? [], interactables: l.interactables ?? [], enemies: l.enemies ?? [], images: l.images ?? {} };
 }
 
 /** Drop embedded images nothing refers to, so saved levels stay small. */
@@ -222,6 +240,7 @@ export function blankLevel(): LevelData {
     notices: [],
     counters: [],
     interactables: [],
+    enemies: [],
     images: {},
   };
 }

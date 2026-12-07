@@ -713,3 +713,10 @@ button:focus-visible { outline: 2px solid #64e4df; outline-offset: 3px; }
 .interact-hint { position:absolute; z-index:6; left:50%; bottom:21%; transform:translateX(-50%); padding:6px 14px; background:rgba(6,12,10,.88); border:1px solid #65e4df; color:#d8f6f4; font:700 12px/1 var(--app-font-mono, monospace); letter-spacing:.12em; pointer-events:none; animation:hintPulse 1.2s ease-in-out infinite; }
 .interact-hint span { display:inline-block; min-width:20px; padding:2px 6px; margin-right:6px; text-align:center; background:#65e4df; color:#06100e; }
 @keyframes hintPulse { 50% { box-shadow:0 0 14px rgba(101,228,223,.55); } }
+
+.touch-icon { width:62%; max-width:46px; height:auto; image-rendering:pixelated; pointer-events:none; user-select:none; filter:drop-shadow(0 0 6px rgba(80,170,255,.7)); }
+
+.stun-banner { position:absolute; z-index:7; left:50%; top:30%; transform:translateX(-50%); padding:6px 16px; background:rgba(30,24,4,.9); border:1px solid #ffd166; color:#ffe36a; font:800 14px/1 var(--app-font-mono, monospace); letter-spacing:.2em; pointer-events:none; animation:hintPulse .5s ease-in-out infinite; }
+
+.stun-banner { position:absolute; z-index:7; left:50%; top:30%; transform:translateX(-50%); padding:8px 18px; background:rgba(30,26,4,.9); border:2px solid #ffe45c; color:#ffe45c; font:800 16px/1 var(--app-font-mono, monospace); letter-spacing:.18em; pointer-events:none; animation:stunBlink .35s steps(2) infinite; }
+@keyframes stunBlink { 50% { background:rgba(60,52,6,.95); } }
