@@ -419,7 +419,6 @@ function drawTurret(ctx: CanvasRenderingContext2D, x: number, y: number, w: numb
 type EnemyView = { kind: 'patrol' | 'guard' | 'drone'; x: number; y: number; w: number; h: number; facing: number; mode: string; hp: number; maxHp: number; flash: number; bob: number; squad?: boolean };
 
 /** Robots are drawn procedurally: patrol (slim, pistol), guard (armoured, taser), drone (hovering disc). */
-function drawEnemy(ctx: CanvasRenderingContext2D, e: EnemyView, x: number, clock: number) {
   const f = e.facing >= 0 ? 1 : -1;
   const cx = x + e.w / 2;
   const alert = e.mode === 'alert';
