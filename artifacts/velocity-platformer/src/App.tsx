@@ -39,7 +39,7 @@ type Rect = {
   id: string | number; x: number; y: number; width: number; height: number; kind?: string; dir?: 0 | 1 | 2 | 3;
   skin?: string; color?: string; hidden?: boolean; spin?: number;
   alpha?: number; colorFrom?: string; colorK?: number;
-  locked?: boolean; hung?: boolean; spinPivot?: { x: number; y: number };
+  hung?: boolean; spinPivot?: { x: number; y: number };
   crumbleT?: number; hp?: number; aim?: number; aimOn?: boolean; locked?: boolean; beam?: number; pulse?: number; flash?: number; hitFlash?: number;
 };
 type Snapshot = {
@@ -54,10 +54,6 @@ type Snapshot = {
   pickups: { id: string | number; x: number; y: number; size: number; collected: boolean; color?: string; colorFrom?: string; colorK?: number; alpha?: number; hidden?: boolean }[];
   texts: { id: string; x: number; y: number; text: string; size: number; color: string; colorFrom?: string; colorK?: number; alpha?: number; hidden?: boolean }[];
   time: number; timerRunning: boolean; style: number; styleActive: boolean; slamBounce: boolean;
-  stunned: number;
-  enemies: (EnemyView & { id: string })[];
-  projectiles: { id: number; kind: 'bullet' | 'taser' | 'emp'; x: number; y: number; vx: number; vy: number }[];
-  blasts: { x: number; y: number; age: number }[];
   stunned: number;
   enemies: { id: string; kind: 'patrol' | 'guard' | 'drone'; x: number; y: number; w: number; h: number; facing: 1 | -1; hp: number; maxHp: number; mode: 'idle' | 'patrol' | 'alert'; flash: number; bob: number }[];
   projectiles: { id: number; kind: 'bullet' | 'taser' | 'emp'; x: number; y: number; vx: number; vy: number; life: number }[];
@@ -416,92 +412,6 @@ function drawTurret(ctx: CanvasRenderingContext2D, x: number, y: number, w: numb
   if (t.hitFlash && t.hitFlash > 0) { ctx.fillStyle = `rgba(255,255,255,${Math.min(.8, t.hitFlash * 5).toFixed(2)})`; ctx.fillRect(x, y, w, h); }
 }
 
-type EnemyView = { kind: 'patrol' | 'guard' | 'drone'; x: number; y: number; w: number; h: number; facing: number; mode: string; hp: number; maxHp: number; flash: number; bob: number; squad?: boolean };
-
-/** Robots are drawn procedurally: patrol (slim, pistol), guard (armoured, taser), drone (hovering disc). */
-function drawEnemy(ctx: CanvasRenderingContext2D, e: EnemyView, x: number, clock: number) {
-  const f = e.facing >= 0 ? 1 : -1;
-  const cx = x + e.w / 2;
-  const alert = e.mode === 'alert';
-  ctx.save();
-  if (e.flash > 0) ctx.globalAlpha = .55 + .45 * Math.sin(clock * 70);
-  if (e.kind === 'drone') {
-    const cy = e.y + e.h / 2 + Math.sin(clock * 9) * 1.5;
-    ctx.fillStyle = 'rgba(170,215,225,.5)';
-    const spin = Math.abs(Math.sin(clock * 40));
-    ctx.fillRect(cx - e.w / 2 - 8, cy - e.h / 2 - 3, 12 + spin * 6, 2);
-    ctx.fillRect(cx + e.w / 2 - 4 - spin * 6, cy - e.h / 2 - 3, 12 + spin * 6, 2);
-    ctx.fillStyle = '#4d5d63';
-    ctx.beginPath(); ctx.ellipse(cx, cy, e.w / 2, e.h / 2.1, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#7d8f95'; ctx.fillRect(cx - e.w / 2 + 4, cy - e.h / 2 + 2, e.w - 8, 3);
-    ctx.fillStyle = alert ? '#ff3d2e' : '#59d0ff';
-    ctx.shadowColor = ctx.fillStyle as string; ctx.shadowBlur = 8;
-    ctx.beginPath(); ctx.arc(cx + f * 6, cy + 1, 3, 0, Math.PI * 2); ctx.fill();
-    ctx.shadowBlur = 0;
-    ctx.fillStyle = '#2a353a'; ctx.fillRect(cx - 4, cy + e.h / 2 - 3, 8, 5);
-  } else {
-    const guard = e.kind === 'guard';
-    const step = alert || e.mode === 'idle' ? 0 : Math.sin(clock * 10) * 4;
-    ctx.fillStyle = '#1d2629';                      // legs
-    ctx.fillRect(cx - 9, e.y + e.h - 16, 7, 16 + (step > 0 ? -2 : 0));
-    ctx.fillRect(cx + 2, e.y + e.h - 16, 7, 16 + (step < 0 ? -2 : 0));
-    ctx.fillStyle = guard ? '#4b3f58' : '#3a4a4e';  // torso
-    ctx.fillRect(x + 3, e.y + 14, e.w - 6, e.h - 30);
-    ctx.fillStyle = guard ? '#6e5f80' : '#5b6f74';
-    ctx.fillRect(x + 3, e.y + 14, e.w - 6, 3);
-    if (guard) { ctx.fillStyle = '#8e7aa8'; ctx.fillRect(cx - f * 14 - 4, e.y + 16, 8, e.h - 34); }   // shield plate
-    ctx.fillStyle = '#2b373b';                      // head
-    ctx.fillRect(cx - 8, e.y + 1, 16, 14);
-    ctx.fillStyle = alert ? '#ff3d2e' : (guard ? '#e0b43c' : '#59d0ff');
-    ctx.shadowColor = ctx.fillStyle as string; ctx.shadowBlur = 6;
-    ctx.fillRect(cx + (f > 0 ? 0 : -8), e.y + 5, 8, 4);
-    ctx.shadowBlur = 0;
-    ctx.fillStyle = '#0d1213';                      // weapon
-    ctx.fillRect(cx + f * 6 - (f < 0 ? 12 : 0), e.y + 22, 12, 4);
-    if (guard) { ctx.fillStyle = '#59d0ff'; ctx.fillRect(cx + f * 18 - (f < 0 ? 3 : 0), e.y + 21, 3, 6); }
-  }
-  if (alert) {
-    ctx.fillStyle = Math.floor(clock * 6) % 2 ? '#ff3d2e' : '#ffd166';
-    ctx.font = '800 16px "IBM Plex Mono", monospace'; ctx.textAlign = 'center';
-    ctx.fillText('!', cx, e.y - 7);
-  }
-  if (e.hp < e.maxHp) {
-    ctx.fillStyle = 'rgba(8,12,13,.8)'; ctx.fillRect(x, e.y - (alert ? 22 : 10), e.w, 5);
-    ctx.fillStyle = '#ff7a59'; ctx.fillRect(x + 1, e.y - (alert ? 21 : 9), (e.w - 2) * Math.max(0, e.hp / e.maxHp), 3);
-  }
-  ctx.restore();
-}
-
-/** Bullets, taser bolts, EMP grenades and EMP blasts. */
-function drawShots(ctx: CanvasRenderingContext2D, snap: Snapshot, worldX: (v: number) => number, clock: number) {
-  for (const p of snap.projectiles) {
-    const sx = worldX(p.x);
-    ctx.save();
-    if (p.kind === 'bullet') {
-      ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 3; ctx.shadowColor = '#ffb020'; ctx.shadowBlur = 8;
-      const l = Math.hypot(p.vx, p.vy) || 1;
-      ctx.beginPath(); ctx.moveTo(sx, p.y); ctx.lineTo(sx - (p.vx / l) * 12, p.y - (p.vy / l) * 12); ctx.stroke();
-    } else if (p.kind === 'taser') {
-      ctx.strokeStyle = '#7fd4ff'; ctx.lineWidth = 2.5; ctx.shadowColor = '#3da9ff'; ctx.shadowBlur = 10;
-      const l = Math.hypot(p.vx, p.vy) || 1; const ux = p.vx / l, uy = p.vy / l;
-      ctx.beginPath(); ctx.moveTo(sx, p.y);
-      for (let i = 1; i <= 4; i++) { const j = (i % 2 ? 1 : -1) * 4; ctx.lineTo(sx - ux * i * 6 - uy * j, p.y - uy * i * 6 + ux * j); }
-      ctx.stroke();
-    } else {
-      ctx.fillStyle = '#7dff9b'; ctx.shadowColor = '#4dff9a'; ctx.shadowBlur = 12;
-      ctx.beginPath(); ctx.arc(sx, p.y, 5 + Math.sin(clock * 30), 0, Math.PI * 2); ctx.fill();
-    }
-    ctx.restore();
-  }
-  for (const b of snap.blasts) {
-    const k = b.age / 0.4;
-    ctx.save();
-    ctx.strokeStyle = `rgba(125,255,155,${(1 - k).toFixed(2)})`; ctx.lineWidth = 3;
-    ctx.shadowColor = '#4dff9a'; ctx.shadowBlur = 14;
-    ctx.beginPath(); ctx.arc(worldX(b.x), b.y, 8 + 70 * k, 0, Math.PI * 2); ctx.stroke();
-    ctx.restore();
-  }
-}
 
 function drawArena(canvas: HTMLCanvasElement, snap: Snapshot, clock: number) {
   const bounds = canvas.getBoundingClientRect();
@@ -786,14 +696,6 @@ function drawArena(canvas: HTMLCanvasElement, snap: Snapshot, clock: number) {
     drawInteractable(ctx, { ...it, x: ix });
   }
 
-  // Robots, shots and blasts.
-  for (const en of snap.enemies) {
-    const ex2 = worldX(en.x);
-    if (ex2 < -80 || ex2 > vw + 80) continue;
-    drawEnemy(ctx, en, ex2, clock);
-  }
-  drawShots(ctx, snap, worldX, clock);
-
   // Free text placed by the level author.
   for (const t of snap.texts) {
     if (t.hidden) continue;
@@ -905,7 +807,7 @@ function drawArena(canvas: HTMLCanvasElement, snap: Snapshot, clock: number) {
   const py = player.y;
   const pw = player.width;
   const ph = player.height;
-  const frame = playerFrame(snap.stunned > 0 ? 'slam_1' : pickPlayerFrame(player, clock, snap.techKind, snap.techFlash, snap.slamBounce));
+  const frame = playerFrame(snap.stunned > 0 ? 'jump_0' : pickPlayerFrame(player, clock, snap.techKind, snap.techFlash, snap.slamBounce));
   if (frame) {
     // Sprite: drawn at the feet of the hitbox, mirrored when facing left.
     const k = 0.72;
@@ -944,18 +846,6 @@ function drawArena(canvas: HTMLCanvasElement, snap: Snapshot, clock: number) {
   ctx.fillRect(bodyX + pw * .15, bodyY + ph * .88, pw * .7, ph * .1);
   ctx.restore();
 
-  }
-
-  if (snap.stunned > 0) {
-    // Electric sparks around a stunned player.
-    ctx.save();
-    ctx.strokeStyle = '#ffe36a'; ctx.lineWidth = 2; ctx.shadowColor = '#ffd166'; ctx.shadowBlur = 8;
-    const sx = worldX(player.x) + player.width / 2, sy = player.y + player.height / 2;
-    for (let i = 0; i < 5; i++) {
-      const a = clock * 14 + i * 1.3, r1 = 12 + (i % 2) * 6, r2 = r1 + 9;
-      ctx.beginPath(); ctx.moveTo(sx + Math.cos(a) * r1, sy + Math.sin(a) * r1 * 1.3); ctx.lineTo(sx + Math.cos(a + .4) * r2, sy + Math.sin(a + .4) * r2 * 1.3); ctx.stroke();
-    }
-    ctx.restore();
   }
 
   // Stun: electric arcs crawling over the player.
@@ -1001,7 +891,7 @@ function App() {
   const captureRef = useRef<BindingName | null>(null);
   const [hud, setHud] = useState({
     score: 0, deaths: 0, progress: 0, complete: false,
-    health: 100, maxHealth: 100, dashEnergy: 100, maxDashEnergy: 100, controlsLocked: false, style: 0, styleActive: false, stunned: 0, interactHint: null as string | null, stunned: 0, styleLog: [] as { id: number; text: string; amount: number; age: number }[],
+    health: 100, maxHealth: 100, dashEnergy: 100, maxDashEnergy: 100, controlsLocked: false, style: 0, styleActive: false, stunned: 0, interactHint: null as string | null, styleLog: [] as { id: number; text: string; amount: number; age: number }[],
   });
   const [activeTouches, setActiveTouches] = useState<Set<string>>(new Set());
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -1524,7 +1414,7 @@ function App() {
         <button className="sr-menu-button" onClick={() => { const d = (window as unknown as { srDesktop?: { quit: () => void } }).srDesktop; if (d) d.quit(); else window.alert('Чтобы выйти из игры, закройте вкладку браузера.'); }}>ВЫХОД</button>
       </nav>
       <div className="sr-rooftop"><div className="sr-robot"><i /><b /><span /></div></div>
-      <div className="sr-version" onClick={tapVersion}>v1.8.1 · сб.4{devMode ? ' · DEV' : ''}{tapCount > 0 ? ` · ${tapCount}/5` : ''}</div>
+      <div className="sr-version" onClick={tapVersion}>v1.8.1 · сб.5{devMode ? ' · DEV' : ''}{tapCount > 0 ? ` · ${tapCount}/5` : ''}</div>
       {devDialog !== 'closed' && (
         <div className="sr-dev-dialog" role="dialog" aria-modal="true">
           <div className="sr-dev-card">
@@ -1798,7 +1688,6 @@ function App() {
 
   return (
     <main className="game-page">
-      {hud.stunned > 0 && <div className="stun-banner">ОГЛУШЁН · {hud.stunned.toFixed(1)}</div>}
       {hud.stunned > 0 && <div className="stun-banner">ОГЛУШЁН · {hud.stunned.toFixed(1)}</div>}
       {hud.interactHint && <div className="interact-hint"><span>{codeLabel(bindings.interact)}</span> {hud.interactHint}</div>}
       {notice && notice.kind === 'location' && (
