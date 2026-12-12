@@ -94,6 +94,22 @@ export function platformSprite(): HTMLImageElement | null {
   return img && img.complete && img.naturalWidth > 0 ? img : null;
 }
 
+// ---------- robot sprites (guard, drone) ----------
+const enemyUrls = (import.meta as unknown as { glob: (p: string, o: object) => Record<string, string> }).glob("../assets/enemies/*.png", {
+  eager: true, query: "?url", import: "default",
+});
+const enemyImages = new Map<string, HTMLImageElement>();
+for (const [path, url] of Object.entries(enemyUrls)) {
+  const img = new Image();
+  img.src = url;
+  enemyImages.set(path.split("/").pop()!.replace(".png", ""), img);
+}
+/** Robot sprite by name ("guard", "drone"); both are drawn facing LEFT in the source art. */
+export function enemySprite(name: string): HTMLImageElement | null {
+  const img = enemyImages.get(name);
+  return img && img.complete && img.naturalWidth > 0 ? img : null;
+}
+
 /** Frame i (0-4) of the animated laser wall (СББ), or null while loading. */
 export function sbbFrame(i: number): HTMLImageElement | null {
   const img = propImages.get(`sbb_${i}`);

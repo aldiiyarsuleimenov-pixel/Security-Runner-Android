@@ -12,7 +12,7 @@ import Editor from './Editor';
 import { drawText, drawTiled, getImg, hashId, spinAround } from './game/draw';
 import { playSound } from './game/audio';
 import dashIcon from './assets/ui/dash.png';
-import { drawPlatformSprite, sbbFrame, pickPlayerFrame, pickTurretFrame, platformSprite, playerFrame, TURRET_FRAME, turretFrame } from './game/sprites';
+import { drawPlatformSprite, enemySprite, sbbFrame, pickPlayerFrame, pickTurretFrame, platformSprite, playerFrame, TURRET_FRAME, turretFrame } from './game/sprites';
 import { applyMusic, refreshMusicVolume, stopMusic } from './game/music';
 import { rankFor } from './game/styleRanks';
 import { prologueLevelIds } from './game/levelStore';
@@ -53,6 +53,7 @@ type Snapshot = {
   spikes: Rect[];
   pickups: { id: string | number; x: number; y: number; size: number; collected: boolean; color?: string; colorFrom?: string; colorK?: number; alpha?: number; hidden?: boolean }[];
   texts: { id: string; x: number; y: number; text: string; size: number; color: string; colorFrom?: string; colorK?: number; alpha?: number; hidden?: boolean }[];
+  cameraY: number;
   time: number; timerRunning: boolean; style: number; styleActive: boolean; slamBounce: boolean;
   stunned: number;
   enemies: { id: string; kind: 'patrol' | 'guard' | 'drone'; x: number; y: number; w: number; h: number; facing: 1 | -1; hp: number; maxHp: number; mode: 'idle' | 'patrol' | 'alert'; flash: number; bob: number }[];
@@ -331,7 +332,25 @@ function drawEnemy(ctx: CanvasRenderingContext2D, e: { kind: 'patrol' | 'guard' 
   ctx.translate(x + e.w / 2, y + e.h / 2);
   if (e.facing < 0) ctx.scale(-1, 1);
   const hw = e.w / 2, hh = e.h / 2;
-  if (e.kind === 'drone') {
+  const spr = e.kind === 'guard' ? enemySprite('guard') : e.kind === 'drone' ? enemySprite('drone') : null;
+  if (spr) {
+    // Sprites face left in the source art; the context is already mirrored for robots facing left, so mirror once more.
+    ctx.scale(-1, 1);
+    ctx.imageSmoothingEnabled = false;
+    if (e.kind === 'guard') {
+      const k = 1.25;
+      const dw = spr.naturalWidth * k, dh = spr.naturalHeight * k;
+      ctx.drawImage(spr, -dw * 0.55, hh - dh, dw, dh);
+    } else {
+      const k = 1.05;
+      const dw = spr.naturalWidth * k, dh = spr.naturalHeight * k;
+      const bob = Math.sin(clock * 6 + e.bob) * 2.5;
+      ctx.fillStyle = alert ? 'rgba(255,70,50,.22)' : 'rgba(120,230,255,.2)';
+      ctx.beginPath(); ctx.ellipse(0, dh * 0.5 + bob, dw * 0.38, 4, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.drawImage(spr, -dw / 2, -dh / 2 + bob, dw, dh);
+    }
+    ctx.scale(-1, 1);
+  } else if (e.kind === 'drone') {
     const bob = Math.sin(clock * 6 + e.bob) * 2;
     ctx.translate(0, bob);
     ctx.fillStyle = 'rgba(120,230,255,.18)'; ctx.beginPath(); ctx.ellipse(0, 4, hw + 4, 8, 0, 0, Math.PI * 2); ctx.fill();
@@ -507,6 +526,10 @@ function drawArena(canvas: HTMLCanvasElement, snap: Snapshot, clock: number) {
     ctx.fillStyle = 'rgba(8,12,13,.22)';
     ctx.fillRect(0, 0, vw, vh);
   }
+
+  // Everything below is in world space: taller levels scroll vertically.
+  ctx.save();
+  ctx.translate(0, -(snap.cameraY ?? 0));
 
   // Platforms: top edges catch the light so every landing reads at speed.
   for (const platform of snap.platforms) {
@@ -860,6 +883,8 @@ function drawArena(canvas: HTMLCanvasElement, snap: Snapshot, clock: number) {
     ctx.restore();
   }
 
+  ctx.restore();
+
   // Short blue flash around the screen edges confirms a technique was performed.
   if (snap.techFlash > 0) {
     const edge = ctx.createRadialGradient(vw / 2, vh / 2, vh * .35, vw / 2, vh / 2, vw * .62);
@@ -906,13 +931,14 @@ function App() {
   const [onlineBusy, setOnlineBusy] = useState(false);
   const [onlineError, setOnlineError] = useState('');
   const [toast, setToast] = useState('');
-  const [notice, setNotice] = useState<{ key: number; kind: 'location' | 'hint'; title: string; text: string } | null>(null);
+  const [notice, setNotice] = useState<{ key: number; kind: 'location' | 'hint'; title: string; text: string; seconds: number } | null>(null);
   const noticeTimer = useRef(0);
-  const showNoticeRef = useRef<(n: { kind: 'location' | 'hint'; title: string; text: string }) => void>(() => {});
+  const showNoticeRef = useRef<(n: { kind: 'location' | 'hint'; title: string; text: string; duration?: number }) => void>(() => {});
   showNoticeRef.current = (n) => {
-    setNotice({ key: Date.now(), ...n });
+    const seconds = Math.max(1, n.duration ?? (n.kind === 'hint' ? 9 : 5.2));
+    setNotice({ key: Date.now(), kind: n.kind, title: n.title, text: n.text, seconds });
     window.clearTimeout(noticeTimer.current);
-    noticeTimer.current = window.setTimeout(() => setNotice(null), n.kind === 'hint' ? 9000 : 5200);
+    noticeTimer.current = window.setTimeout(() => setNotice(null), seconds * 1000);
   };
   const grantRef = useRef<(id: string) => void>(() => {});
   const grant = (id: string) => {
@@ -1414,7 +1440,7 @@ function App() {
         <button className="sr-menu-button" onClick={() => { const d = (window as unknown as { srDesktop?: { quit: () => void } }).srDesktop; if (d) d.quit(); else window.alert('Чтобы выйти из игры, закройте вкладку браузера.'); }}>ВЫХОД</button>
       </nav>
       <div className="sr-rooftop"><div className="sr-robot"><i /><b /><span /></div></div>
-      <div className="sr-version" onClick={tapVersion}>v1.8.1 · сб.5{devMode ? ' · DEV' : ''}{tapCount > 0 ? ` · ${tapCount}/5` : ''}</div>
+      <div className="sr-version" onClick={tapVersion}>v1.8.1 · сб.6{devMode ? ' · DEV' : ''}{tapCount > 0 ? ` · ${tapCount}/5` : ''}</div>
       {devDialog !== 'closed' && (
         <div className="sr-dev-dialog" role="dialog" aria-modal="true">
           <div className="sr-dev-card">
@@ -1691,14 +1717,14 @@ function App() {
       {hud.stunned > 0 && <div className="stun-banner">ОГЛУШЁН · {hud.stunned.toFixed(1)}</div>}
       {hud.interactHint && <div className="interact-hint"><span>{codeLabel(bindings.interact)}</span> {hud.interactHint}</div>}
       {notice && notice.kind === 'location' && (
-        <div className="notice-location" key={notice.key} aria-live="polite">
+        <div className="notice-location" key={notice.key} aria-live="polite" style={{ animationDuration: `${notice.seconds}s` }}>
           <div className="nl-title">{notice.title}</div>
           <div className="nl-line" />
           {notice.text && <div className="nl-sub">{notice.text}</div>}
         </div>
       )}
       {notice && notice.kind === 'hint' && (
-        <div className="notice-hint" key={notice.key} role="note">
+        <div className="notice-hint" key={notice.key} role="note" style={{ animationDuration: `${notice.seconds}s` }}>
           <div className="nh-tab"><span>{notice.title}</span></div>
           <div className="nh-body">{notice.text}</div>
         </div>

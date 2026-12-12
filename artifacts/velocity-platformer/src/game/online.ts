@@ -75,6 +75,7 @@ export function sanitizeLevel(raw: unknown, id: string, name: string): LevelData
     id: `online-${id}`,
     name: String(name).slice(0, 40),
     worldWidth: num(l.worldWidth, 2400, 480, 12000),
+    extraHeight: num(l.extraHeight, 0, 0, 2400),
     platforms: l.platforms.slice(0, 3000),
     spikes: (l.spikes ?? []).slice(0, 2000),
     pickups: (l.pickups ?? []).slice(0, 500),
@@ -83,7 +84,7 @@ export function sanitizeLevel(raw: unknown, id: string, name: string): LevelData
     interactables: (l.interactables ?? []).slice(0, 200),
     enemies: (l.enemies ?? []).slice(0, 100),
     counters: (l.counters ?? []).slice(0, 100).map((c) => ({ ...c, count: num(c.count, 1, 1, 100000), zw: c.zw === undefined ? undefined : num(c.zw, 96, 24, 2400), zh: c.zh === undefined ? undefined : num(c.zh, 96, 24, 2400), kind: c.kind === 'time' || c.kind === 'shards' ? c.kind : 'kills' })),
-    notices: (l.notices ?? []).slice(0, 100).map((n) => ({ ...n, title: String(n.title).slice(0, 40), text: String(n.text).slice(0, 300), kind: n.kind === 'hint' ? 'hint' : 'location' })),
+    notices: (l.notices ?? []).slice(0, 100).map((n) => ({ ...n, title: String(n.title).slice(0, 40), text: String(n.text).slice(0, 300), duration: n.duration === undefined ? undefined : num(n.duration, 5, 1, 120), kind: n.kind === 'hint' ? 'hint' : 'location' })),
     images,
     bg: l.bg && images[l.bg] ? l.bg : undefined,
   });

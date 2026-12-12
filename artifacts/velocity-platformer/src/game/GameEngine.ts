@@ -144,6 +144,8 @@ export interface GamePlayer {
 export interface GameSnapshot {
   player: GamePlayer;
   cameraX: number;
+  /** Vertical camera offset (0 on normal levels, negative on levels taller than one screen). */
+  cameraY: number;
   viewportWidth: number;
   viewportHeight: number;
   worldWidth: number;
@@ -301,6 +303,7 @@ export class GameEngine {
   private slamCharged = false;
   private checkpointX = 0;
   private cameraX = 0;
+  private cameraY = 0;
   private viewportWidth = VIEW_WIDTH;
   private score = 0;
   private deaths = 0;
@@ -335,6 +338,7 @@ export class GameEngine {
     this.viewportWidth = clamp(VIEW_HEIGHT * aspectRatio, 300, 2000);
     if (this.x === this.level.start.x && this.score === 0 && this.deaths === 0) {
       this.cameraX = this.cameraTargetX();
+      this.cameraY = this.cameraTargetY();
     } else {
       this.cameraX = clamp(this.cameraX, this.cameraMinX(), this.level.worldWidth - this.viewportWidth);
     }
@@ -599,6 +603,7 @@ export class GameEngine {
 
     const desiredCameraX = this.cameraTargetX();
     this.cameraX += (desiredCameraX - this.cameraX) * Math.min(1, dt * 12);
+    this.cameraY += (this.cameraTargetY() - this.cameraY) * Math.min(1, dt * 8);
   }
 
   getSnapshot(): GameSnapshot {
@@ -617,10 +622,11 @@ export class GameEngine {
         slamming: this.slamming,
       },
       cameraX: this.cameraX,
+      cameraY: this.cameraY,
       viewportWidth: this.viewportWidth,
       viewportHeight: VIEW_HEIGHT,
       worldWidth: this.level.worldWidth,
-      worldHeight: VIEW_HEIGHT,
+      worldHeight: VIEW_HEIGHT + (this.level.extraHeight ?? 0),
       platforms: this.platforms,
       spikes: this.spikes,
       pickups: this.pickups.map((pickup) => ({ ...pickup })),
@@ -657,6 +663,13 @@ export class GameEngine {
       complete: this.complete,
       checkpointX: this.checkpointX,
     };
+  }
+
+  /** On taller levels the camera follows the player up and down; normal levels keep it at 0. */
+  private cameraTargetY(): number {
+    const extra = this.level.extraHeight ?? 0;
+    if (!extra) return 0;
+    return clamp(this.y + this.height / 2 - VIEW_HEIGHT * 0.55, -extra, 0);
   }
 
   private cameraMinX(): number {
@@ -720,6 +733,7 @@ export class GameEngine {
     this.slamCharged = false;
     this.checkpointX = 0;
     this.cameraX = this.cameraTargetX();
+    this.cameraY = this.cameraTargetY();
     this.score = 0;
     this.deaths = 0;
     this.complete = false;
@@ -856,6 +870,7 @@ export class GameEngine {
     this.techTimer = 0;
     this.trail = [];
     this.cameraX = this.cameraTargetX();
+    this.cameraY = this.cameraTargetY();
     this.addEffect("death", this.x + this.width / 2, this.y + this.height / 2, 0.55);
   }
 

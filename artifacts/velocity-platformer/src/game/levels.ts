@@ -31,6 +31,8 @@ export interface LevelNotice {
   title: string;
   text: string;
   once: boolean;
+  /** How many seconds the banner stays on screen (default 5.2 for a location, 9 for a hint). */
+  duration?: number;
 }
 
 /** Counts kills, seconds or shards; when the target is reached it fires the linked trigger once. */
@@ -119,6 +121,8 @@ export interface LevelData {
   id: string;
   name: string;
   worldWidth: number;
+  /** Extra height above the first screen, in px: the level is taller than one screen when this is above 0. */
+  extraHeight?: number;
   /** Player start: x is the left edge, y is the floor line the player stands on. */
   start: { x: number; y: number };
   /** Optional checkpoint: x is the trigger/spawn position, y the floor line. */
@@ -230,6 +234,7 @@ export function blankLevel(): LevelData {
     id,
     name: "Новый уровень",
     worldWidth: 2400,
+    extraHeight: 0,
     start: { x: 96, y: FLOOR_Y },
     exit: { id: "exit", x: 2400 - 144, y: FLOOR_Y - EXIT_HEIGHT, width: EXIT_WIDTH, height: EXIT_HEIGHT },
     platforms: [p("g0", -1000, FLOOR_Y, 1000 + 2400, 100, "ground")],

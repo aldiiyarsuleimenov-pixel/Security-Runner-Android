@@ -280,6 +280,7 @@ export default function EditorPanel({ level, selIds, onApply, onPickImage, onClo
             <button className={`ed-tool ${notes[0].once ? 'is-on' : ''}`} onClick={() => forNotes((n) => { n.once = true; })}>1 раз</button>
             <button className={`ed-tool ${!notes[0].once ? 'is-on' : ''}`} onClick={() => forNotes((n) => { n.once = false; })}>каждый вход</button>
           </div>
+          <NumField label="Висит на экране, секунд" value={notes[0].duration ?? (notes[0].kind === 'hint' ? 9 : 5.2)} min={1} step={0.5} onCommit={(n) => forNotes((x) => { x.duration = n; })} />
           {stepper('Зона: ширина', String(notes[0].width / GRID),
             () => forNotes((n) => { n.width = Math.max(GRID, n.width - GRID); }), () => forNotes((n) => { n.width += GRID; }))}
           {stepper('Зона: высота', String(notes[0].height / GRID),

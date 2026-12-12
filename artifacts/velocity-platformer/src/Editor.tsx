@@ -171,6 +171,7 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
   const [message, setMessage] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
+  const [selMenuOpen, setSelMenuOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const pickTarget = useRef<'skin' | 'bg'>('skin');
   const [drafts, setDrafts] = useState<LevelData[]>(() => loadDrafts());
@@ -198,7 +199,9 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
     const { vw, vh } = metrics();
     const v = viewRef.current;
     v.x = vw >= lvl.worldWidth ? (lvl.worldWidth - vw) / 2 : Math.max(0, Math.min(lvl.worldWidth - vw, v.x));
-    v.y = vh >= VIEW_H ? (VIEW_H - vh) / 2 : Math.max(0, Math.min(VIEW_H - vh, v.y));
+    const top = -(lvl.extraHeight ?? 0);
+    const total = VIEW_H - top;
+    v.y = vh >= total ? top + (total - vh) / 2 : Math.max(top, Math.min(VIEW_H - vh, v.y));
   };
   const toWorld = (cx: number, cy: number) => {
     const { b, k } = metrics();
@@ -661,8 +664,9 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
       ctx.fillStyle = '#0c1112';
       ctx.fillRect(0, 0, b.width, b.height);
       ctx.setTransform(dpr * k, 0, 0, dpr * k, -v.x * dpr * k, -v.y * dpr * k);
+      const extra = lvl.extraHeight ?? 0;
       ctx.fillStyle = '#141b1c';
-      ctx.fillRect(0, 0, lvl.worldWidth, VIEW_H);
+      ctx.fillRect(0, -extra, lvl.worldWidth, VIEW_H + extra);
       const bgImg = getImg(lvl.bg ? lvl.images?.[lvl.bg] : undefined);
       if (bgImg) {
         const tileW = bgImg.naturalWidth * (VIEW_H / bgImg.naturalHeight);
@@ -676,8 +680,8 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
       ctx.lineWidth = 1 / k;
       ctx.beginPath();
       const gx0 = Math.max(0, Math.floor(v.x / GRID) * GRID), gx1 = Math.min(lvl.worldWidth, v.x + vw);
-      for (let gx = gx0; gx <= gx1; gx += GRID) { ctx.moveTo(gx, 0); ctx.lineTo(gx, VIEW_H); }
-      for (let gy = FLOOR_Y - Math.ceil(FLOOR_Y / GRID) * GRID; gy <= VIEW_H; gy += GRID) { ctx.moveTo(0, gy); ctx.lineTo(lvl.worldWidth, gy); }
+      for (let gx = gx0; gx <= gx1; gx += GRID) { ctx.moveTo(gx, -extra); ctx.lineTo(gx, VIEW_H); }
+      for (let gy = FLOOR_Y - Math.ceil((FLOOR_Y + extra) / GRID) * GRID; gy <= VIEW_H; gy += GRID) { ctx.moveTo(0, gy); ctx.lineTo(lvl.worldWidth, gy); }
       ctx.stroke();
       const fills: Record<GamePlatform['kind'], string> = { ground: '#2b3537', platform: '#41605f', block: '#5b6b6e', half: '#6a7e75', sbb: 'rgba(48,255,128,.35)', fragile: '#8a989b', crumble: '#8d7466', turret: '#243033', door: '#7b878a', crate: '#7a5a34', pipe: '#8da0a5', crane: '#42535a' };
       const labels: Partial<Record<GamePlatform['kind'], string>> = { sbb: 'СББ', fragile: 'ХРУП', crumble: 'ОЧ.ХРУП', turret: 'ТУР', door: 'ДВЕРЬ', crate: 'КОР', pipe: 'ТРУБА', crane: 'КРАН' };
@@ -820,7 +824,12 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
       if (lvl.checkpoint) marker(lvl.checkpoint.x, lvl.checkpoint.y - 48, 32, 48, '#ffd166', 'ЧЕКПОИНТ');
       marker(lvl.exit.x, lvl.exit.y, lvl.exit.width, lvl.exit.height, '#ff7a59', 'ВЫХОД');
       ctx.strokeStyle = '#65e4df'; ctx.lineWidth = 2 / k;
-      ctx.strokeRect(0, 0, lvl.worldWidth, VIEW_H);
+      ctx.strokeRect(0, -extra, lvl.worldWidth, VIEW_H + extra);
+      if (extra > 0) {
+        ctx.strokeStyle = 'rgba(255,209,102,.55)'; ctx.lineWidth = 1.5 / k; ctx.setLineDash([8 / k, 6 / k]);
+        ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(lvl.worldWidth, 0); ctx.stroke(); ctx.setLineDash([]);
+        ctx.fillStyle = 'rgba(255,209,102,.8)'; ctx.font = `bold ${10 / k}px sans-serif`; ctx.fillText('обычная высота экрана', 6 / k + v.x, -4 / k);
+      }
       if (selRef.current.size) {
         ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2 / k; ctx.setLineDash([6 / k, 4 / k]);
         for (const it of itemsOf(lvl)) {
@@ -944,6 +953,10 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
     });
     clampView();
   };
+  const changeHeight = (delta: number) => {
+    mutate((l) => { l.extraHeight = Math.max(0, Math.min(2400, (l.extraHeight ?? 0) + delta)); });
+    clampView();
+  };
   const clearAll = async () => {
     const cur = levelRef.current;
     if (!cur || !(await ask('Очистить весь уровень?'))) return;
@@ -1001,6 +1014,7 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
         <button className="settings-trigger" onClick={() => setMenuOpen((o) => !o)} aria-label="Меню">☰</button>
         <input className="ed-name" value={cur.name} maxLength={40} onChange={(e) => { cur.name = e.target.value; emit({ ...cur }); }} aria-label="Название уровня" />
         <div className="ed-actions">
+          <button className={`settings-trigger ${selMenuOpen ? 'is-on' : ''}`} onClick={() => setSelMenuOpen((o) => !o)} aria-label="Действия с выделением">⬚ Действия{hasSel ? ` · ${selected.length}` : ''}</button>
           <button className="settings-trigger" onClick={() => onTest(levelRef.current ?? level)}>▶ Тест</button>
           <button className="settings-trigger" disabled={!undoRef.current.length} onClick={undo} aria-label="Отменить">↶</button>
           <button className="settings-trigger" disabled={!redoRef.current.length} onClick={redo} aria-label="Повторить">↷</button>
@@ -1018,6 +1032,9 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
           <button className="settings-trigger" onClick={selectAll}>Выбрать всё</button>
           <button className="settings-trigger" onClick={() => pickImage('bg')}>Фон: выбрать</button>
           {cur.bg && <button className="settings-trigger" onClick={() => mutate((l) => { delete l.bg; })}>Фон: убрать</button>}
+          <button className="settings-trigger" onClick={() => changeHeight(-240)}>Высота −</button>
+          <button className="settings-trigger" onClick={() => changeHeight(240)}>Высота ＋</button>
+          <span className="ed-len">{540 + (cur.extraHeight ?? 0)}</span>
           <button className="settings-trigger" onClick={() => changeWidth(-480)}>Длина −</button>
           <button className="settings-trigger" onClick={() => changeWidth(480)}>Длина ＋</button>
           <span className="ed-len">{cur.worldWidth}</span>
@@ -1032,8 +1049,8 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
         ))}
         <button className="ed-tool" onClick={() => setPlaceRot(((placeRot + 1) % 4) as Rot)} aria-label="Поворот нового предмета">⟳ Поворот {ARROWS[placeRot]}</button>
       </div>
-      {(hasSel || tool === 'select') && (
-        <div className="ed-tools ed-selbar" role="toolbar" aria-label="Выделение">
+      {selMenuOpen && (
+        <div className="ed-menu ed-selmenu" role="toolbar" aria-label="Действия с выделением">
           <span className="ed-selcount">{hasSel ? `Выбрано: ${selected.length}` : 'Выделите предметы'}</span>
           <button className="ed-tool" disabled={!hasSel} onClick={() => rotateSel(false)}>⟲ 90°</button>
           <button className="ed-tool" disabled={!hasSel} onClick={() => rotateSel(true)}>⟳ 90°</button>
@@ -1067,6 +1084,14 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
           onChange={(e) => { viewRef.current.x = Number(e.target.value); clampView(); bump(); }}
           aria-label="Прокрутка уровня"
         />
+        {(cur.extraHeight ?? 0) > 0 && (
+          <input
+            type="range" className="ed-scroll" min={-(cur.extraHeight ?? 0)} max={Math.max(-(cur.extraHeight ?? 0), Math.round(VIEW_H - metrics().vh))}
+            value={Math.round(Math.min(Math.max(v.y, -(cur.extraHeight ?? 0)), Math.max(-(cur.extraHeight ?? 0), VIEW_H - metrics().vh)))}
+            onChange={(e) => { viewRef.current.y = Number(e.target.value); clampView(); bump(); }}
+            aria-label="Прокрутка по высоте" title="Вверх / вниз"
+          />
+        )}
         {message && <b className="ed-msg">{message}</b>}
       </footer>
     </main>
