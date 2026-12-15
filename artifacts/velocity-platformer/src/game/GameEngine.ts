@@ -190,6 +190,9 @@ export interface GameSnapshot {
 }
 
 const VIEW_WIDTH = 960;
+/** The camera is zoomed in: the player sees 1/CAMERA_ZOOM of the old view in each direction. */
+export const CAMERA_ZOOM = 1.3;
+const VISIBLE_HEIGHT = 540 / CAMERA_ZOOM;
 const VIEW_HEIGHT = 540;
 const PLAYER_WIDTH = 32;
 const PLAYER_HEIGHT = 48;
@@ -304,7 +307,7 @@ export class GameEngine {
   private checkpointX = 0;
   private cameraX = 0;
   private cameraY = 0;
-  private viewportWidth = VIEW_WIDTH;
+  private viewportWidth = VIEW_WIDTH / CAMERA_ZOOM;
   private score = 0;
   private deaths = 0;
   private complete = false;
@@ -335,7 +338,7 @@ export class GameEngine {
 
   setViewportAspectRatio(aspectRatio: number): void {
     if (!Number.isFinite(aspectRatio) || aspectRatio <= 0) return;
-    this.viewportWidth = clamp(VIEW_HEIGHT * aspectRatio, 300, 2000);
+    this.viewportWidth = clamp((VIEW_HEIGHT / CAMERA_ZOOM) * aspectRatio, 250, 2000);
     if (this.x === this.level.start.x && this.score === 0 && this.deaths === 0) {
       this.cameraX = this.cameraTargetX();
       this.cameraY = this.cameraTargetY();
@@ -624,7 +627,7 @@ export class GameEngine {
       cameraX: this.cameraX,
       cameraY: this.cameraY,
       viewportWidth: this.viewportWidth,
-      viewportHeight: VIEW_HEIGHT,
+      viewportHeight: VISIBLE_HEIGHT,
       worldWidth: this.level.worldWidth,
       worldHeight: VIEW_HEIGHT + (this.level.extraHeight ?? 0),
       platforms: this.platforms,
@@ -667,9 +670,9 @@ export class GameEngine {
 
   /** On taller levels the camera follows the player up and down; normal levels keep it at 0. */
   private cameraTargetY(): number {
+    // The view is shorter than the level now, so the camera follows the player vertically on every level.
     const extra = this.level.extraHeight ?? 0;
-    if (!extra) return 0;
-    return clamp(this.y + this.height / 2 - VIEW_HEIGHT * 0.55, -extra, 0);
+    return clamp(this.y + this.height / 2 - VISIBLE_HEIGHT * 0.55, -extra, VIEW_HEIGHT - VISIBLE_HEIGHT);
   }
 
   private cameraMinX(): number {

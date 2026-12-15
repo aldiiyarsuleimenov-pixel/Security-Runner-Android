@@ -11,7 +11,6 @@ type Rot = 0 | 1 | 2 | 3;
 
 const TOOLS: Array<{ id: Tool; label: string }> = [
   { id: 'hand', label: '✋ Рука' },
-  { id: 'select', label: '⬚ Выбор' },
   { id: 'block', label: '■ Блок' },
   { id: 'half', label: '▬ Полублок' },
   { id: 'platform', label: '═ Платформа' },
@@ -1014,7 +1013,7 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
         <button className="settings-trigger" onClick={() => setMenuOpen((o) => !o)} aria-label="Меню">☰</button>
         <input className="ed-name" value={cur.name} maxLength={40} onChange={(e) => { cur.name = e.target.value; emit({ ...cur }); }} aria-label="Название уровня" />
         <div className="ed-actions">
-          <button className={`settings-trigger ${selMenuOpen ? 'is-on' : ''}`} onClick={() => setSelMenuOpen((o) => !o)} aria-label="Действия с выделением">⬚ Действия{hasSel ? ` · ${selected.length}` : ''}</button>
+          <button className={`settings-trigger ${selMenuOpen ? 'is-on' : ''}`} onClick={() => { const next = !selMenuOpen; setSelMenuOpen(next); if (next) setTool('select'); }} aria-label="Действия с выделением">⬚ Действия{hasSel ? ` · ${selected.length}` : ''}</button>
           <button className="settings-trigger" onClick={() => onTest(levelRef.current ?? level)}>▶ Тест</button>
           <button className="settings-trigger" disabled={!undoRef.current.length} onClick={undo} aria-label="Отменить">↶</button>
           <button className="settings-trigger" disabled={!redoRef.current.length} onClick={redo} aria-label="Повторить">↷</button>
@@ -1045,7 +1044,7 @@ export default function Editor({ level, onChange, onTest, onExit, ask, show, inp
       )}
       <div className="ed-tools" role="toolbar" aria-label="Инструменты">
         {TOOLS.filter((t) => enemiesUnlocked || !['patrol', 'guard', 'drone'].includes(t.id)).map((t) => (
-          <button key={t.id} className={`ed-tool ${tool === t.id ? 'is-on' : ''}`} onClick={() => setTool(t.id)}>{t.label}</button>
+          <button key={t.id} className={`ed-tool ${tool === t.id ? 'is-on' : ''}`} onClick={() => { setTool(t.id); setSelMenuOpen(false); }}>{t.label}</button>
         ))}
         <button className="ed-tool" onClick={() => setPlaceRot(((placeRot + 1) % 4) as Rot)} aria-label="Поворот нового предмета">⟳ Поворот {ARROWS[placeRot]}</button>
       </div>
