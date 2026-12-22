@@ -12,7 +12,7 @@ import Editor from './Editor';
 import { drawText, drawTiled, getImg, hashId, spinAround } from './game/draw';
 import { playSound } from './game/audio';
 import dashIcon from './assets/ui/dash.png';
-import { drawPlatformSprite, enemySprite, sbbFrame, pickPlayerFrame, pickTurretFrame, platformSprite, playerFrame, TURRET_FRAME, turretFrame } from './game/sprites';
+import { drawPlatformSprite, enemySprite, guardFrame, pickGuardFrame, sbbFrame, pickPlayerFrame, pickTurretFrame, platformSprite, playerFrame, TURRET_FRAME, turretFrame } from './game/sprites';
 import { applyMusic, refreshMusicVolume, stopMusic } from './game/music';
 import { rankFor } from './game/styleRanks';
 import { prologueLevelIds } from './game/levelStore';
@@ -56,7 +56,7 @@ type Snapshot = {
   cameraY: number;
   time: number; timerRunning: boolean; style: number; styleActive: boolean; slamBounce: boolean;
   stunned: number;
-  enemies: { id: string; kind: 'patrol' | 'guard' | 'drone'; x: number; y: number; w: number; h: number; facing: 1 | -1; hp: number; maxHp: number; mode: 'idle' | 'patrol' | 'alert'; flash: number; bob: number }[];
+  enemies: { id: string; kind: 'patrol' | 'guard' | 'drone'; x: number; y: number; w: number; h: number; facing: 1 | -1; hp: number; maxHp: number; mode: 'idle' | 'patrol' | 'alert'; flash: number; bob: number; walking: boolean; hitT: number; shootT: number; deadT: number; dead: boolean; aimP: number }[];
   projectiles: { id: number; kind: 'bullet' | 'taser' | 'emp'; x: number; y: number; vx: number; vy: number; life: number }[];
   blasts: { x: number; y: number; age: number }[];
   interactHint: string | null;
@@ -326,14 +326,25 @@ function drawInteractable(ctx: CanvasRenderingContext2D, it: { kind: 'button' | 
 }
 
 /** Robots, drawn from simple shapes: patrol (pistol), guard (shield and taser) and drone (hovering). */
-function drawEnemy(ctx: CanvasRenderingContext2D, e: { kind: 'patrol' | 'guard' | 'drone'; w: number; h: number; facing: 1 | -1; hp: number; maxHp: number; mode: string; flash: number; bob: number }, x: number, y: number, clock: number) {
+function drawEnemy(ctx: CanvasRenderingContext2D, e: { kind: 'patrol' | 'guard' | 'drone'; w: number; h: number; facing: 1 | -1; hp: number; maxHp: number; mode: string; flash: number; bob: number; walking?: boolean; hitT?: number; shootT?: number; deadT?: number; dead?: boolean; aimP?: number }, x: number, y: number, clock: number) {
   const alert = e.mode === 'alert';
   ctx.save();
   ctx.translate(x + e.w / 2, y + e.h / 2);
   if (e.facing < 0) ctx.scale(-1, 1);
   const hw = e.w / 2, hh = e.h / 2;
   const spr = e.kind === 'guard' ? enemySprite('guard') : e.kind === 'drone' ? enemySprite('drone') : null;
-  if (spr) {
+  const gf = e.kind === 'guard' ? guardFrame(pickGuardFrame(e, clock)) : null;
+  if (gf) {
+    // Animated guard: the art faces left, so mirror once (the context is already mirrored for robots facing left).
+    const k = 1.15;
+    const fade = e.dead && (e.deadT ?? 0) > 0.9 ? Math.max(0, 1 - ((e.deadT ?? 0) - 0.9) / 0.5) : 1;
+    ctx.globalAlpha *= fade;
+    ctx.scale(-1, 1);
+    ctx.imageSmoothingEnabled = false;
+    const breathe = !e.walking && !e.dead && e.mode !== 'alert' ? Math.sin(clock * 2.2) * 0.8 : 0;
+    ctx.drawImage(gf.img, -gf.ax * k, hh - gf.fy * k + breathe, gf.w * k, gf.h * k);
+    ctx.scale(-1, 1);
+  } else if (spr) {
     // Sprites face left in the source art; the context is already mirrored for robots facing left, so mirror once more.
     ctx.scale(-1, 1);
     ctx.imageSmoothingEnabled = false;
@@ -380,12 +391,12 @@ function drawEnemy(ctx: CanvasRenderingContext2D, e: { kind: 'patrol' | 'guard' 
   }
   if (e.flash > 0) { ctx.fillStyle = `rgba(255,255,255,${Math.min(.75, e.flash * 4).toFixed(2)})`; ctx.fillRect(-hw, -hh, e.w, e.h); }
   ctx.restore();
-  if (alert) {
+  if (alert && !e.dead) {
     ctx.fillStyle = Math.sin(clock * 14) > 0 ? '#ff3d2e' : '#ffd0c8';
     ctx.font = '800 18px "IBM Plex Mono", monospace'; ctx.textAlign = 'center';
     ctx.fillText('!', x + e.w / 2, y - 8); ctx.textAlign = 'start';
   }
-  if (e.hp < e.maxHp) {
+  if (e.hp < e.maxHp && !e.dead) {
     ctx.fillStyle = 'rgba(8,12,13,.8)'; ctx.fillRect(x, y - 16, e.w, 4);
     ctx.fillStyle = '#ff7a59'; ctx.fillRect(x + 1, y - 15, (e.w - 2) * (e.hp / e.maxHp), 2);
   }
@@ -1440,7 +1451,7 @@ function App() {
         <button className="sr-menu-button" onClick={() => { const d = (window as unknown as { srDesktop?: { quit: () => void } }).srDesktop; if (d) d.quit(); else window.alert('Чтобы выйти из игры, закройте вкладку браузера.'); }}>ВЫХОД</button>
       </nav>
       <div className="sr-rooftop"><div className="sr-robot"><i /><b /><span /></div></div>
-      <div className="sr-version" onClick={tapVersion}>v1.8.1 · сб.7{devMode ? ' · DEV' : ''}{tapCount > 0 ? ` · ${tapCount}/5` : ''}</div>
+      <div className="sr-version" onClick={tapVersion}>v1.8.1 · сб.8{devMode ? ' · DEV' : ''}{tapCount > 0 ? ` · ${tapCount}/5` : ''}</div>
       {devDialog !== 'closed' && (
         <div className="sr-dev-dialog" role="dialog" aria-modal="true">
           <div className="sr-dev-card">

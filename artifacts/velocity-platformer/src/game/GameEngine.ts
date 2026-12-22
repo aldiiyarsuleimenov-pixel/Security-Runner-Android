@@ -11,6 +11,8 @@ export interface EnemyState {
   mode: "idle" | "patrol" | "alert";
   alertT: number; cd: number; reaction: number; pause: number; flash: number;
   side: number; sideT: number; bob: number;
+  /** Animation state: walking, stagger after a hit, shot in progress, delayed shot, death timer, aim-raise progress (0..1). */
+  walking: boolean; hitT: number; shootT: number; pendingShot: number; deadT: number; aimP: number; homeFacing: 1 | -1;
   /** Called in by a guard's alarm (not part of the level data). */
   squad?: boolean;
   called?: boolean;
@@ -636,7 +638,7 @@ export class GameEngine {
       texts: this.texts,
       bg: this.level.bg,
       images: this.level.images ?? {},
-      enemies: this.enemies.filter((e) => !e.dead && e.spawned),
+      enemies: this.enemies.filter((e) => e.spawned && (!e.dead || (e.kind === "guard" && e.deadT < 1.4))),
       projectiles: this.projectiles,
       blasts: this.blasts,
       stunned: this.stunTimer,
@@ -923,6 +925,7 @@ export class GameEngine {
       facing: le.facing, hp, maxHp: hp, dead: false, spawned: le.kind !== "drone",
       mode: le.kind === "patrol" ? "patrol" : "idle",
       alertT: 0, cd: 0, reaction: 0, pause: 0, flash: 0, side: 1, sideT: 2, bob: 0,
+      walking: false, hitT: 0, shootT: 0, pendingShot: 0, deadT: 0, aimP: 0, homeFacing: le.facing,
     };
   }
 
@@ -931,10 +934,14 @@ export class GameEngine {
     if (e.dead) return;
     e.hp -= amount;
     e.flash = 0.18;
+    e.hitT = 0.4;
+    e.shootT = 0;
+    e.pendingShot = 0;
     this.sound("hit");
     if (e.mode !== "alert") this.raiseAlarm(e);
     if (e.hp > 0) return;
     e.dead = true;
+    e.deadT = 0;
     this.kills += 1;
     this.events.push("enemy-killed");
     this.sound("break");
@@ -994,7 +1001,8 @@ export class GameEngine {
   }
 
   private shoot(e: EnemyState, kind: "bullet" | "taser", speed: number): void {
-    const gx = e.x + e.w / 2 + e.facing * (e.w / 2), gy = e.y + e.h * 0.36;
+    const reach = e.kind === "guard" ? 40 : e.w / 2; // the guard's cannon sticks out
+    const gx = e.x + e.w / 2 + e.facing * reach, gy = e.y + e.h * 0.36;
     const px = this.x + this.width / 2, py = this.y + this.height / 2;
     const d = Math.hypot(px - gx, py - gy) || 1;
     this.projectiles.push({ id: ++this.projId, kind, x: gx, y: gy, vx: ((px - gx) / d) * speed, vy: ((py - gy) / d) * speed, life: 1.8 });
@@ -1039,9 +1047,16 @@ export class GameEngine {
       }
     }
     for (const e of [...this.enemies]) {
-      if (e.dead) continue;
+      if (e.dead) { e.deadT += dt; continue; }
       e.flash = Math.max(0, e.flash - dt);
+      e.hitT = Math.max(0, e.hitT - dt);
+      e.shootT = Math.max(0, e.shootT - dt);
+      if (e.pendingShot > 0) {
+        e.pendingShot -= dt;
+        if (e.pendingShot <= 0) this.shoot(e, "taser", 700);
+      }
       e.cd -= dt;
+      e.walking = false;
       if (e.kind === "drone") {
         if (!e.spawned) {
           const inRoom = Math.abs(px - e.homeX) < e.range && Math.abs(py - e.homeY) < e.roomH;
@@ -1066,14 +1081,32 @@ export class GameEngine {
         if (this.seesPlayer(e, e.kind === "guard" ? e.range * 1.5 : 540, false)) {
           e.alertT = 6;
           e.reaction -= dt;
-          if (e.reaction <= 0 && e.cd <= 0) {
-            if (e.kind === "guard") { this.shoot(e, "taser", 700); e.cd = 2.5; }
+          e.aimP = Math.max(0, Math.min(1, 1 - e.reaction / 0.45));
+          const busy = e.hitT > 0 || e.shootT > 0;
+          if (e.kind === "guard" && !busy) {
+            // The guard steps toward the player (a short leash) until it is in comfortable range.
+            const dxp = px - (e.x + e.w / 2);
+            const away = Math.abs(e.x + e.w / 2 - e.homeX);
+            if (Math.abs(dxp) > e.range * 0.55 && (away < 90 || Math.sign(dxp) !== Math.sign(e.x + e.w / 2 - e.homeX))) {
+              e.x += Math.sign(dxp) * 45 * dt;
+              e.walking = true;
+            }
+          }
+          if (e.reaction <= 0 && e.cd <= 0 && !busy) {
+            if (e.kind === "guard") { e.shootT = 0.55; e.pendingShot = 0.2; e.cd = 2.5; }
             else { this.shoot(e, "bullet", 480); e.cd = 2; }
           }
         } else {
           e.alertT -= dt;
           if (e.alertT <= 0) e.mode = e.kind === "patrol" ? "patrol" : "idle";
         }
+      } else if (e.kind === "guard" && !sees && Math.abs(e.x + e.w / 2 - e.homeX) > 3) {
+        // Calm again: walk back to the post and face the original way.
+        const dirHome = Math.sign(e.homeX - (e.x + e.w / 2)) as 1 | -1;
+        e.facing = dirHome;
+        e.x += dirHome * 45 * dt;
+        e.walking = true;
+        if (Math.abs(e.x + e.w / 2 - e.homeX) <= 3) e.facing = e.homeFacing;
       } else if (sees) {
         this.raiseAlarm(e);
         if (e.kind === "guard" && !e.called) { e.called = true; this.callSquad(e); }
@@ -1464,7 +1497,7 @@ export class GameEngine {
     this.pickups = base.pickups.map((p) => ({ ...p, collected: collected.get(p.id) ?? false }));
     this.triggers = this.level.triggers ?? [];
     this.fired = new Set(base.fired);
-    this.enemies = (base.enemies ?? []).filter((e) => !e.squad).map((e) => ({ ...e, mode: e.kind === "patrol" ? "patrol" : "idle", alertT: 0, cd: 0, reaction: 0, called: false, flash: 0 }));
+    this.enemies = (base.enemies ?? []).filter((e) => !e.squad).map((e) => ({ ...e, mode: e.kind === "patrol" ? "patrol" : "idle", alertT: 0, cd: 0, reaction: 0, called: false, flash: 0, walking: false, hitT: 0, shootT: 0, pendingShot: 0, aimP: 0, facing: e.homeFacing, x: e.kind === "guard" ? e.homeX - e.w / 2 : e.x }));
     this.projectiles = [];
     this.blasts = [];
     this.stunTimer = 0;

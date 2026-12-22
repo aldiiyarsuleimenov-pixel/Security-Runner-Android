@@ -1,4 +1,5 @@
 import { PLAYER_FRAME_META } from "./playerFrameMeta";
+import { GUARD_FRAME_META } from "./guardFrameMeta";
 
 // Vite turns every file in assets/player into a URL that works with any base path (web, Android, desktop).
 const urls = (import.meta as unknown as { glob: (p: string, o: object) => Record<string, string> }).glob("../assets/player/*.png", {
@@ -92,6 +93,38 @@ export const PLATFORM_SPRITE = { w: 480, h: 108, body: 80, cap: 59 };
 export function platformSprite(): HTMLImageElement | null {
   const img = propImages.get("platform");
   return img && img.complete && img.naturalWidth > 0 ? img : null;
+}
+
+// ---------- guard animation (walk, aim, shoot, hit and fall) ----------
+const guardUrls = (import.meta as unknown as { glob: (p: string, o: object) => Record<string, string> }).glob("../assets/guard/*.png", {
+  eager: true, query: "?url", import: "default",
+});
+const guardImages = new Map<string, HTMLImageElement>();
+for (const [path, url] of Object.entries(guardUrls)) {
+  const img = new Image();
+  img.src = url;
+  guardImages.set(path.split("/").pop()!.replace(".png", ""), img);
+}
+
+export interface GuardFrame { img: HTMLImageElement; w: number; h: number; ax: number; fy: number }
+export function guardFrame(name: string): GuardFrame | null {
+  const img = guardImages.get(name);
+  const meta = GUARD_FRAME_META[name];
+  if (!img || !meta || !img.complete || img.naturalWidth === 0) return null;
+  return { img, ...meta };
+}
+
+/** Which guard frame to show: death, stagger, shot, aiming, walking or standing guard. */
+export function pickGuardFrame(e: { dead?: boolean; deadT?: number; hitT?: number; shootT?: number; mode: string; aimP?: number; walking?: boolean }, clock: number): string {
+  if (e.dead) {
+    const t = e.deadT ?? 0;
+    return `guard_hit_${t < 0.12 ? 4 : t < 0.28 ? 5 : 6}`;
+  }
+  if ((e.hitT ?? 0) > 0) return `guard_hit_${Math.min(3, Math.floor((1 - (e.hitT ?? 0) / 0.4) * 4))}`;
+  if ((e.shootT ?? 0) > 0) return `guard_shoot_${Math.min(6, Math.floor((1 - (e.shootT ?? 0) / 0.55) * 7))}`;
+  if (e.mode === "alert" && !e.walking) return `guard_aim_${Math.min(4, Math.floor((e.aimP ?? 1) * 5))}`;
+  if (e.walking) return `guard_walk_${Math.floor(clock * 8) % 6}`;
+  return "guard_walk_0";
 }
 
 // ---------- robot sprites (guard, drone) ----------
